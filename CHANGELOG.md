@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- On Java 11.0.33, 17.0.21 and later, a request with a missing, repeated or comma-joined `Host` header is refused with `400` by Java's built-in HTTP server before the plugin's `Host` check, which answers `403`. Such requests are still refused before any command runs; the Host/Origin tests accept either status for these cases.
+- The Host/Origin tests also accept `400` for a missing `Host` in HTTP/1.1, repeated `Host` headers, or comma-separated `Host` values when a `text/html` response contains the `400 Bad Request` heading followed by a recognized `Host` diagnostic. Some JDK builds, such as 11.0.33 and 17.0.21, can return this response before the request reaches the plugin. The plugin returns `403` when its Host or Origin check rejects a request. By [@vitalybu](https://github.com/vitalybu), [PR #18](../../pull/18).
 
 ## [1.2.0] - 2026-10-21
 

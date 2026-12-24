@@ -154,7 +154,11 @@ class HostOriginSpecTest {
                     }
                     credentials(f, requireToken).forEach(r::header);
                     RawResponse response = send(f.port, r);
-                    assertHostRefused(response, endpoint + (http10 ? " HTTP/1.0" : " HTTP/1.1") + " without Host");
+                    if (http10) {
+                        assertEquals(403, response.status, endpoint + " HTTP/1.0 without Host: " + response);
+                    } else {
+                        assertHostRefused(response, endpoint + " HTTP/1.1 without Host");
+                    }
                 }
             }
         }
@@ -208,13 +212,19 @@ class HostOriginSpecTest {
     }
 
     /**
-     * A missing, repeated or comma-joined Host header is refused. JDK 11.0.33, 17.0.21 and later refuse it in
-     * {@code com.sun.net.httpserver} itself, with 400, before {@code RequestGuard} runs; older JDKs leave it to
-     * {@code RequestGuard}, which answers 403. Either way no handler sees the request.
+     * Some JDK builds, including 11.0.33 and 17.0.21, return 400 from {@code com.sun.net.httpserver} for a
+     * missing Host in HTTP/1.1, repeated Host headers or comma-joined Host values. {@code RequestGuard} returns
+     * 403 when the request reaches it. Either way no handler sees the request.
      */
     static void assertHostRefused(RawResponse response, String message) {
         if (response.status == 400) {
-            assertTrue(response.body.contains("Host"), message + ": a 400 must be the JDK refusing Host: " + response);
+            assertEquals(List.of("text/html"), response.headerValues("Content-Type"),
+                    message + ": expected the JDK's HTML error response: " + response);
+            String heading = "<h1>400 Bad Request</h1>";
+            assertTrue(response.body.equals(heading + "Missing Host header")
+                            || response.body.equals(heading + "Multiple Host headers")
+                            || response.body.equals(heading + "Multiple Host header values"),
+                    message + ": expected the JDK's Host error response: " + response);
         } else {
             assertEquals(403, response.status, message + ": " + response);
         }
