@@ -220,4 +220,53 @@ class CameraPathTest {
         assertEquals(0, c.getYaw(), 1e-6);
         assertEquals(Math.toDegrees(Math.atan2(100, 100)), Math.toDegrees(c.getPitch()), 1e-4, "positive looks down");
     }
+
+    // --- regressions: smoothed ranges and short final segments ---
+
+    @Test
+    void smoothingKeepsFieldOfViewAndPitchWithinTheirRanges() {
+        // A late zoom must not dip the field of view to zero or below on the eased curve
+        List<Camera> zoomPath = Arrays.asList(
+                new Camera(0, 0, 170, 0, 0, (float) Math.toRadians(5)),
+                new Camera(500, 0, 170, 0, 0, (float) Math.toRadians(5)),
+                new Camera(1000, 0, 170, 0, 0, (float) Math.toRadians(90)));
+        for (Camera frame : CameraPath.frames(zoomPath, 1f, 25, true)) {
+            double fov = frame.getFieldOfView();
+            assertTrue(fov > 0 && fov < Math.PI,
+                    "smoothed field of view left (0, 180) degrees: " + Math.toDegrees(fov));
+        }
+
+        // A sharp pitch reversal must not overshoot past straight up or down
+        List<Camera> pitchPath = Arrays.asList(
+                new Camera(0, 0, 170, 0, (float) Math.toRadians(89), (float) Math.toRadians(63)),
+                new Camera(2000, 0, 170, 0, (float) Math.toRadians(80), (float) Math.toRadians(63)),
+                new Camera(2010, 0, 170, 0, (float) Math.toRadians(-89), (float) Math.toRadians(63)));
+        for (Camera frame : CameraPath.frames(pitchPath, 1f, 25, true)) {
+            double pitch = frame.getPitch();
+            assertTrue(pitch >= -Math.PI / 2 && pitch <= Math.PI / 2,
+                    "smoothed pitch left [-90, 90] degrees: " + Math.toDegrees(pitch));
+        }
+    }
+
+    @Test
+    void aShortFinalSegmentStillReachesTheLastKeyframe() {
+        List<Camera> path = Arrays.asList(camera(0, 0, 0), camera(100, 0, 0), camera(100, 1, 0));
+        for (boolean smooth : new boolean[] {false, true}) {
+            List<Camera> frames = CameraPath.frames(path, 1f, 25, smooth);
+            Camera last = frames.get(frames.size() - 1);
+            assertEquals(100, last.getX(), 1e-3, "smooth=" + smooth + ": last frame x");
+            assertEquals(1, last.getY(), 1e-3,
+                    "smooth=" + smooth + ": a short nonzero final segment must not drop the last keyframe");
+            assertEquals(CameraPath.frameCount(path, 1f, 25), frames.size(),
+                    "smooth=" + smooth + ": frameCount must match the frames actually produced");
+        }
+
+        // A vanishing speed must not lose sun-time frames to a 0/0 NaN in the angle pacing
+        Camera morning = camera(0, 0, 0);
+        Camera evening = camera(0, 0, 0);
+        morning.setTime(0);
+        evening.setTime(3_600_000L);
+        assertTrue(CameraPath.frameCount(Arrays.asList(morning, evening), Float.MIN_VALUE, 25) > 1,
+                "sun time between identical positions must still take frames at a tiny speed");
+    }
 }

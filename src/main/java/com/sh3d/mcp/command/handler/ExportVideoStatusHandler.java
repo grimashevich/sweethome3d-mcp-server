@@ -42,8 +42,8 @@ public class ExportVideoStatusHandler implements CommandHandler, CommandDescript
     public String getDescription() {
         return "Follows a video started by export_video: waits up to 'waitSec' (default 45) for it to finish, "
                 + "then returns state 'done' with the output files, or 'rendering' with framesDone/frameCount and "
-                + "remainingSec (call again). cancel=true stops it (state 'cancelled'; a partial .mov is deleted, "
-                + "frames already written to framesDir stay).";
+                + "remainingSec (call again). cancel=true stops it (state 'cancelled'; partial output is cleaned up, "
+                + "and any previous .mov or frames in framesDir are preserved untouched).";
     }
 
     @Override

@@ -24,17 +24,10 @@ if exist "%DEST%" (
 if not exist lib mkdir lib
 
 :: 2. Try known installation paths
-for %%P in (
-    "%ProgramFiles%\Sweet Home 3D\SweetHome3D.jar"
-    "%ProgramFiles(x86)%\Sweet Home 3D\SweetHome3D.jar"
-) do (
-    if exist %%P (
-        echo Found Sweet Home 3D at: %%P
-        copy %%P "%DEST%" >nul
-        echo [OK] Copied to %DEST%
-        goto jmf
-    )
-)
+call :try_copy_sh3d "%ProgramFiles%\Sweet Home 3D\SweetHome3D.jar"
+if exist "%DEST%" goto jmf
+if defined ProgramFiles(x86) call :try_copy_sh3d "%ProgramFiles(x86)%\Sweet Home 3D\SweetHome3D.jar"
+if exist "%DEST%" goto jmf
 
 :: 3. Download from SourceForge (curl is built-in on Windows 10+)
 echo Sweet Home 3D installation not found. Downloading SweetHome3D-%SH3D_VERSION%.jar from SourceForge...
@@ -52,12 +45,25 @@ echo [OK] Downloaded to %DEST%
 :: lib\jmf.jar (the movie writer used by export_video) is nested in the SourceForge jar
 if not exist lib\jmf.jar tar -xf "%DEST%" -C lib jmf.jar 2>nul
 :: ...or sits next to SweetHome3D.jar in an installed Sweet Home 3D
-for %%D in ("%ProgramFiles%\Sweet Home 3D" "%ProgramFiles(x86)%\Sweet Home 3D") do (
-    if not exist lib\jmf.jar if exist "%%~D\jmf.jar" copy "%%~D\jmf.jar" lib\jmf.jar >nul
-)
+call :try_copy_jmf "%ProgramFiles%\Sweet Home 3D\jmf.jar"
+if defined ProgramFiles(x86) call :try_copy_jmf "%ProgramFiles(x86)%\Sweet Home 3D\jmf.jar"
 if not exist lib\jmf.jar (
     echo [ERROR] jmf.jar not found: copy it from your Sweet Home 3D installation to lib\jmf.jar
     exit /b 1
 )
 echo [OK] lib\jmf.jar ready
 endlocal
+exit /b 0
+
+:try_copy_sh3d
+if not exist "%~1" exit /b 0
+echo Found Sweet Home 3D at: %1
+copy "%~1" "%DEST%" >nul
+if not errorlevel 1 echo [OK] Copied to %DEST%
+exit /b 0
+
+:try_copy_jmf
+if exist lib\jmf.jar exit /b 0
+if not exist "%~1" exit /b 0
+copy "%~1" lib\jmf.jar >nul
+exit /b 0

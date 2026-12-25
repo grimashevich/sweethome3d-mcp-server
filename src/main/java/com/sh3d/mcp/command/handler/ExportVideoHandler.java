@@ -75,6 +75,14 @@ public class ExportVideoHandler implements CommandHandler, CommandDescriptor {
     });
     // ponytail: only the latest job is kept; a job history if clients need to look further back
     private Job job;
+    private long cancelGeneration;
+
+    /** Internal marker distinguishing explicit job cancellation from real I/O failures. */
+    private static final class ExportCancelledException extends InterruptedIOException {
+        ExportCancelledException(String message) {
+            super(message);
+        }
+    }
 
     public ExportVideoHandler() {
         this(VideoWriter.OffscreenFrames::new);
@@ -93,6 +101,7 @@ public class ExportVideoHandler implements CommandHandler, CommandDescriptor {
         final CompletableFuture<Map<String, Object>> outcome = new CompletableFuture<>();
         volatile int framesDone;
         volatile boolean cancelled;
+        boolean committing;
 
         Job(Map<String, Object> settings, int frameCount) {
             this.settings = settings;
@@ -121,17 +130,14 @@ public class ExportVideoHandler implements CommandHandler, CommandDescriptor {
             if (finiteError != null) {
                 return finiteError;
             }
-            width = (int) request.getFloat("width", DEFAULT_WIDTH);
-            height = (int) request.getFloat("height", DEFAULT_HEIGHT);
-            fps = (int) request.getFloat("fps", 25);
+            try {
+                width = parseIntegerInRange(request, "width", DEFAULT_WIDTH, 16, MAX_DIMENSION);
+                height = parseIntegerInRange(request, "height", DEFAULT_HEIGHT, 16, MAX_DIMENSION);
+                fps = parseIntegerInRange(request, "fps", 25, 1, MAX_FPS);
+            } catch (IllegalArgumentException e) {
+                return e.getMessage();
+            }
             waitSec = request.getFloat("waitSec", DEFAULT_WAIT_SEC);
-            if (width < 16 || width > MAX_DIMENSION || height < 16 || height > MAX_DIMENSION) {
-                return "Parameters 'width' and 'height' must be between 16 and " + MAX_DIMENSION
-                        + ", got " + width + "x" + height;
-            }
-            if (fps < 1 || fps > MAX_FPS) {
-                return "Parameter 'fps' must be between 1 and " + MAX_FPS + ", got " + fps;
-            }
             if (waitSec < 0 || waitSec > MAX_WAIT_SEC) {
                 return "Parameter 'waitSec' must be between 0 and " + MAX_WAIT_SEC + ", got " + waitSec;
             }
@@ -141,8 +147,8 @@ public class ExportVideoHandler implements CommandHandler, CommandDescriptor {
                 return "Parameter 'quality' must be 'fast' or 'best', got '" + quality + "'";
             }
             smooth = !Boolean.FALSE.equals(request.getBoolean("smooth"));
-            speed = request.getParams().containsKey("speed") ? request.getFloat("speed") : null;
-            durationSec = request.getParams().containsKey("durationSec") ? request.getFloat("durationSec") : null;
+            speed = request.getParams().get("speed") != null ? request.getFloat("speed") : null;
+            durationSec = request.getParams().get("durationSec") != null ? request.getFloat("durationSec") : null;
             if (speed != null && durationSec != null) {
                 return "Parameters 'speed' and 'durationSec' are mutually exclusive";
             }
@@ -156,13 +162,17 @@ public class ExportVideoHandler implements CommandHandler, CommandDescriptor {
             }
             Object keyframesParam = request.getParams().get("keyframes");
             String keyframesError = validateKeyframes(keyframesParam);
+            if (keyframesError != null) {
+                return keyframesError;
+            }
             keyframes = (List<?>) keyframesParam;
-            return keyframesError;
+            return null;
         }
     }
 
     @Override
     public Response execute(Request request, HomeAccessor accessor) {
+        long generation = currentCancelGeneration();
         // Cheap check first: a refused call must not clone the home or create directories
         Response busy = busyError();
         if (busy != null) {
@@ -177,12 +187,23 @@ public class ExportVideoHandler implements CommandHandler, CommandDescriptor {
         // Model reads on the EDT; the clone is what we render, so the user can keep editing.
         Object[] snapshot = accessor.runOnEDT(() -> {
             Home home = accessor.getHome();
-            List<Camera> path = options.keyframes != null
-                    ? parseKeyframes(options.keyframes, home.getCamera())
-                    : home.getEnvironment().getVideoCameraPath();
             Home clone = home.clone();
             clone.setSelectedItems(Collections.<Selectable>emptyList());
-            return new Object[] {clone, path, home.getEnvironment().getVideoSpeed()};
+            List<Camera> path;
+            if (options.keyframes != null) {
+                path = parseKeyframes(options.keyframes, clone.getCamera());
+            } else {
+                List<Camera> storedPath = clone.getEnvironment().getVideoCameraPath();
+                if (storedPath == null) {
+                    path = null;
+                } else {
+                    path = new ArrayList<>(storedPath.size());
+                    for (Camera camera : storedPath) {
+                        path.add(camera.clone());
+                    }
+                }
+            }
+            return new Object[] {clone, path, clone.getEnvironment().getVideoSpeed()};
         });
         @SuppressWarnings("unchecked")
         List<Camera> keyframes = (List<Camera>) snapshot[1];
@@ -200,17 +221,39 @@ public class ExportVideoHandler implements CommandHandler, CommandDescriptor {
             return Response.error("Path needs " + (speed > 0 ? needed + " frames" : "a positive speed")
                     + ", the limit is " + MAX_FRAMES + " frames: raise 'speed', shorten 'durationSec' or lower 'fps'");
         }
+        if (needed < 2) {
+            return Response.error("Path produces fewer than 2 frames (" + needed
+                    + "): use distinct keyframes, lower 'speed', raise 'durationSec', or raise 'fps'");
+        }
         List<Camera> frames = CameraPath.frames(keyframes, lookAtTargets(options.keyframes), speed, options.fps,
                 options.smooth);
+        if (frames.size() > MAX_FRAMES) {
+            return Response.error("Path needs " + frames.size() + " frames, the limit is " + MAX_FRAMES
+                    + " frames: raise 'speed', shorten 'durationSec' or lower 'fps'");
+        }
+        if (frames.size() < 2) {
+            return Response.error("Path produces fewer than 2 frames (" + frames.size()
+                    + "): use distinct keyframes, lower 'speed', raise 'durationSec', or raise 'fps'");
+        }
         Path movie;
         Path dir;
         try {
-            movie = isBlank(options.filePath) ? null : PathValidator.validateAndNormalize(options.filePath, ".mov");
             dir = isBlank(options.framesDir) ? null : PathValidator.normalizeOnly(options.framesDir);
+            if (dir != null) {
+                VideoWriter.validateFramesDirTarget(dir);
+            }
+            movie = isBlank(options.filePath) ? null : PathValidator.validateAndNormalize(options.filePath, ".mov");
+            if (movie != null) {
+                VideoWriter.validateMovieTarget(movie);
+            }
         } catch (Exception e) {
             return Response.error("Invalid output path: " + e.getMessage());
         }
-        return start(options, frames, speed, (Home) snapshot[0], accessor.getUserPreferences(), movie, dir);
+        return start(options, frames, speed, (Home) snapshot[0], accessor.getUserPreferences(), movie, dir, generation);
+    }
+
+    private synchronized long currentCancelGeneration() {
+        return cancelGeneration;
     }
 
     private synchronized Response busyError() {
@@ -222,7 +265,7 @@ public class ExportVideoHandler implements CommandHandler, CommandDescriptor {
 
     /** Starts the job on the render thread and reports on it after up to waitSec. */
     private Response start(Options o, List<Camera> frames, float speed, Home home, UserPreferences preferences,
-                           Path movie, Path dir) {
+                           Path movie, Path dir, long generation) {
         Map<String, Object> settings = new LinkedHashMap<>();
         settings.put("fps", o.fps);
         settings.put("durationSec", round2(frames.size() / (double) o.fps));
@@ -240,6 +283,9 @@ public class ExportVideoHandler implements CommandHandler, CommandDescriptor {
         }
         Job started;
         synchronized (this) {
+            if (cancelGeneration != generation) {
+                return Response.error("Video export cancelled during server shutdown");
+            }
             Response busy = busyError();
             if (busy != null) {
                 return busy;
@@ -248,24 +294,55 @@ public class ExportVideoHandler implements CommandHandler, CommandDescriptor {
             job = started;
         }
         boolean best = "best".equals(o.quality);
-        executor.execute(() -> render(started, frames, home, preferences, o.width, o.height, o.fps, best, movie, dir));
+        try {
+            executor.execute(() -> render(started, frames, home, preferences, o.width, o.height, o.fps, best, movie, dir));
+        } catch (Throwable t) {
+            started.outcome.completeExceptionally(t);
+            throw t;
+        }
         return report(started, o.waitSec);
     }
 
     private void render(Job job, List<Camera> frames, Home home, UserPreferences preferences,
                         int width, int height, int fps, boolean best, Path movie, Path dir) {
-        FrameRenderer renderer = null;
         try {
-            renderer = rendererFactory.open(home, preferences, width, height, best);
-            FrameRenderer offscreen = renderer;
-            VideoWriter.encode(frames, camera -> {
+            if (job.cancelled) {
+                throw new ExportCancelledException("Cancelled");
+            }
+            FrameRenderer renderer = null;
+            try {
+                renderer = rendererFactory.open(home, preferences, width, height, best);
                 if (job.cancelled) {
-                    throw new InterruptedIOException("Cancelled");
+                    throw new ExportCancelledException("Cancelled");
                 }
-                BufferedImage image = offscreen.render(camera);
-                job.framesDone++;
-                return image;
-            }, width, height, fps, movie, dir);
+                FrameRenderer offscreen = renderer;
+                VideoWriter.encode(frames, camera -> {
+                    if (job.cancelled) {
+                        throw new ExportCancelledException("Cancelled");
+                    }
+                    BufferedImage image = offscreen.render(camera);
+                    if (job.cancelled) {
+                        throw new ExportCancelledException("Cancelled");
+                    }
+                    job.framesDone++;
+                    return image;
+                }, width, height, fps, movie, dir, () -> {
+                    synchronized (job) {
+                        if (job.cancelled) {
+                            throw new ExportCancelledException("Cancelled");
+                        }
+                        job.committing = true;
+                    }
+                });
+            } finally {
+                if (renderer != null) {
+                    try {
+                        renderer.close();
+                    } catch (Throwable closeError) {
+                        LOG.log(Level.WARNING, "Failed to close video renderer for job " + job.id, closeError);
+                    }
+                }
+            }
             Map<String, Object> result = new LinkedHashMap<>(job.settings);
             if (movie != null) {
                 result.put("size_bytes", Files.size(movie));
@@ -274,13 +351,28 @@ public class ExportVideoHandler implements CommandHandler, CommandDescriptor {
                     + " in " + (System.currentTimeMillis() - job.startMillis) + " ms");
             job.outcome.complete(result);
         } catch (Throwable e) {
-            if (!job.cancelled) {
+            if (!(e instanceof ExportCancelledException)) {
                 LOG.log(Level.WARNING, "Video export " + job.id + " failed", e);
             }
             job.outcome.completeExceptionally(e);
-        } finally {
-            if (renderer != null) {
-                renderer.close();
+        }
+    }
+
+    /**
+     * Cancels the currently running export job, if any, without shutting down the shared executor
+     * so future Home windows in the same JVM can still export videos.
+     */
+    public void cancelActiveJob() {
+        Job current;
+        synchronized (this) {
+            cancelGeneration++;
+            current = job;
+        }
+        if (current != null) {
+            synchronized (current) {
+                if (!current.committing && !current.outcome.isDone()) {
+                    current.cancelled = true;
+                }
             }
         }
     }
@@ -295,8 +387,12 @@ public class ExportVideoHandler implements CommandHandler, CommandDescriptor {
             return Response.error("Unknown video export '" + jobId + "'"
                     + (current != null ? "; the latest is '" + current.id + "'" : ""));
         }
-        if (cancel && !current.outcome.isDone()) {
-            current.cancelled = true;
+        if (cancel) {
+            synchronized (current) {
+                if (!current.committing && !current.outcome.isDone()) {
+                    current.cancelled = true;
+                }
+            }
         }
         return report(current, waitSec);
     }
@@ -317,13 +413,13 @@ public class ExportVideoHandler implements CommandHandler, CommandDescriptor {
             Thread.currentThread().interrupt();
             return Response.ok(progress(job, data));
         } catch (ExecutionException e) {
-            if (job.cancelled) {
+            Throwable cause = e.getCause();
+            if (cause instanceof ExportCancelledException) {
                 data.put("state", "cancelled");
                 data.put("framesDone", job.framesDone);
                 data.put("frameCount", job.frameCount);
                 return Response.ok(data);
             }
-            Throwable cause = e.getCause();
             return Response.error("Video export failed: "
                     + (cause instanceof OutOfMemoryError ? "out of memory, reduce width/height" : cause));
         }
@@ -360,6 +456,18 @@ public class ExportVideoHandler implements CommandHandler, CommandDescriptor {
             @SuppressWarnings("unchecked")
             Map<String, Object> keyframe = (Map<String, Object>) list.get(i);
             String error = ValidationUtil.validateFiniteNumbers(keyframe, "x", "y", "z", "yaw", "pitch", "fov");
+            if (error == null && keyframe.containsKey("fov")) {
+                float fov = num(keyframe, "fov");
+                if (fov <= 0 || fov >= 180) {
+                    error = "Parameter 'fov' must be between 0 and 180 degrees (exclusive), got " + fov;
+                }
+            }
+            if (error == null && keyframe.containsKey("pitch")) {
+                float pitch = num(keyframe, "pitch");
+                if (pitch < -90 || pitch > 90) {
+                    error = "Parameter 'pitch' must be between -90 and 90 degrees, got " + pitch;
+                }
+            }
             if (error == null && keyframe.containsKey("lookAt")) {
                 error = validateLookAt(keyframe);
                 withLookAt++;
@@ -430,6 +538,33 @@ public class ExportVideoHandler implements CommandHandler, CommandDescriptor {
             cameras.add(camera);
         }
         return cameras;
+    }
+
+    private static int parseIntegerInRange(Request request, String name, int defaultValue, int min, int max) {
+        Object raw = request.getParams().get(name);
+        if (raw == null) {
+            return defaultValue;
+        }
+        double value;
+        if (raw instanceof Number) {
+            value = ((Number) raw).doubleValue();
+        } else if (raw instanceof String) {
+            try {
+                value = Double.parseDouble(((String) raw).trim());
+            } catch (NumberFormatException e) {
+                throw new IllegalArgumentException(integerRangeMessage(name, min, max, raw));
+            }
+        } else {
+            throw new IllegalArgumentException(integerRangeMessage(name, min, max, raw));
+        }
+        if (!Double.isFinite(value) || value != Math.rint(value) || value < min || value > max) {
+            throw new IllegalArgumentException(integerRangeMessage(name, min, max, raw));
+        }
+        return (int) value;
+    }
+
+    private static String integerRangeMessage(String name, int min, int max, Object raw) {
+        return "Parameter '" + name + "' must be an integer between " + min + " and " + max + ", got " + raw;
     }
 
     private static float num(Map<String, Object> p, String key) {

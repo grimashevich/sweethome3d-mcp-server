@@ -2,7 +2,6 @@ package com.sh3d.mcp.command.util;
 
 import com.eteks.sweethome3d.model.Camera;
 
-import javax.vecmath.Point3f;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -18,6 +17,12 @@ import java.util.List;
 public final class CameraPath {
 
     private static final double TWO_PI = 2 * Math.PI;
+    private static final int PITCH_CHANNEL = 4;
+    private static final int FOV_CHANNEL = 5;
+    private static final float MAX_PITCH = Math.nextDown((float) (Math.PI / 2));
+    private static final float MIN_FOV = 1e-4f;
+    private static final float MAX_FOV = (float) Math.PI - 1e-4f;
+    private static final float STRICT_MAX_FOV = Math.nextDown((float) Math.PI);
 
     private CameraPath() {
     }
@@ -42,10 +47,9 @@ public final class CameraPath {
             float[] camera = {c.getX(), c.getY(), c.getZ(), c.getYaw(), c.getPitch(), c.getFieldOfView()};
             values[k] = targets == null ? camera : concat(camera, targets[k]);
         }
-        long[] segments = new long[n - 1];
+        long[] segments = segmentCounts(keys, speed, frameRate);
         double[] knots = new double[n];
         for (int i = 0; i < n - 1; i++) {
-            segments[i] = segmentFrames(keys.get(i), keys.get(i + 1), speed, frameRate);
             knots[i + 1] = knots[i] + segments[i];
         }
         float[][] tangents = smooth ? tangents(values, knots) : null;
@@ -63,6 +67,14 @@ public final class CameraPath {
                     v[c] = smooth
                             ? hermite(values[i][c], values[i + 1][c], tangents[i][c] * count, tangents[i + 1][c] * count, s)
                             : values[i][c] + (values[i + 1][c] - values[i][c]) * s;
+                }
+                if (smooth) {
+                    v[PITCH_CHANNEL] = clamp(v[PITCH_CHANNEL], -MAX_PITCH, MAX_PITCH);
+                    float minFov = Math.max(Float.MIN_VALUE,
+                            Math.min(MIN_FOV, Math.min(values[i][FOV_CHANNEL], values[i + 1][FOV_CHANNEL])));
+                    float maxFov = Math.min(STRICT_MAX_FOV,
+                            Math.max(MAX_FOV, Math.max(values[i][FOV_CHANNEL], values[i + 1][FOV_CHANNEL])));
+                    v[FOV_CHANNEL] = clamp(v[FOV_CHANNEL], minFov, maxFov);
                 }
                 Camera camera = to.clone();
                 camera.setX(v[0]);
@@ -111,11 +123,15 @@ public final class CameraPath {
      */
     public static long frameCount(List<Camera> keyframes, float speed, int frameRate) {
         List<Camera> keys = unwrapYaw(keyframes);
-        double count = 1;
-        for (int i = 1; i < keys.size(); i++) {
-            count += segmentFrames(keys.get(i - 1), keys.get(i), speed, frameRate);
+        long[] segments = segmentCounts(keys, speed, frameRate);
+        long count = 1;
+        for (long segment : segments) {
+            if (segment >= Long.MAX_VALUE - count) {
+                return Long.MAX_VALUE;
+            }
+            count += segment;
         }
-        return (long) count;
+        return count;
     }
 
     /**
@@ -155,33 +171,145 @@ public final class CameraPath {
         return keys;
     }
 
-    /** Frames between two keyframes: the slowest of moving, turning, zooming and sun time, as in SH3D. */
-    private static long segmentFrames(Camera from, Camera to, float speed, int frameRate) {
-        float moveDistancePerFrame = speed * 100f / frameRate;
-        float moveAnglePerFrame = (float) (Math.PI / 120 * 30 * speed / frameRate);
-        float elapsedTimePerFrame = 345600 / frameRate * 25;
-        float distance = new Point3f(from.getX(), from.getY(), from.getZ())
-                .distance(new Point3f(to.getX(), to.getY(), to.getZ()));
-        return (long) Math.max(distance / moveDistancePerFrame, Math.max(
-                Math.abs(to.getYaw() - from.getYaw()) / moveAnglePerFrame, Math.max(
-                Math.abs(to.getPitch() - from.getPitch()) / moveAnglePerFrame, Math.max(
-                Math.abs(to.getFieldOfView() - from.getFieldOfView()) / moveAnglePerFrame,
-                Math.abs(to.getTime() - from.getTime()) / elapsedTimePerFrame))));
-    }
-
-    /** Per-frame velocity at each keyframe: zero at the ends, Catmull-Rom difference over frame time inside. */
-    private static float[][] tangents(float[][] values, double[] knots) {
-        int n = values.length;
-        float[][] tangents = new float[n][values[0].length];
-        for (int k = 1; k < n - 1; k++) {
-            double span = knots[k + 1] - knots[k - 1];
-            if (span > 0) {
-                for (int c = 0; c < values[k].length; c++) {
-                    tangents[k][c] = (float) ((values[k + 1][c] - values[k - 1][c]) / span);
+    /**
+     * Frame counts per segment for both {@link #frameCount} and {@link #frames}. On a multi-frame path, any
+     * distinct short segment keeps at least one frame so the final keyframe is never dropped.
+     */
+    private static long[] segmentCounts(List<Camera> keys, float speed, int frameRate) {
+        int count = Math.max(0, keys.size() - 1);
+        long[] segments = new long[count];
+        boolean hasPositiveSegment = false;
+        for (int i = 0; i < count; i++) {
+            segments[i] = segmentFrames(keys.get(i), keys.get(i + 1), speed, frameRate);
+            if (segments[i] > 0) {
+                hasPositiveSegment = true;
+            }
+        }
+        if (hasPositiveSegment) {
+            for (int i = 0; i < count; i++) {
+                if (segments[i] == 0 && isDistinct(keys.get(i), keys.get(i + 1))) {
+                    segments[i] = 1;
                 }
             }
         }
+        return segments;
+    }
+
+    private static boolean isDistinct(Camera a, Camera b) {
+        return a.getX() != b.getX()
+                || a.getY() != b.getY()
+                || a.getZ() != b.getZ()
+                || a.getYaw() != b.getYaw()
+                || a.getPitch() != b.getPitch()
+                || a.getFieldOfView() != b.getFieldOfView()
+                || a.getTime() != b.getTime();
+    }
+
+    /** Frames between two keyframes: the slowest of moving, turning, zooming and sun time, as in SH3D. */
+    private static long segmentFrames(Camera from, Camera to, float speed, int frameRate) {
+        double moveDistancePerFrame = (double) speed * 100.0 / frameRate;
+        double moveAnglePerFrame = (Math.PI / 120.0 * 30.0) * (double) speed / frameRate;
+        double elapsedTimePerFrame = 345600.0 * 25.0 / frameRate;
+        double dx = (double) to.getX() - from.getX();
+        double dy = (double) to.getY() - from.getY();
+        double dz = (double) to.getZ() - from.getZ();
+        double distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        double maxSteps = frameSteps(distance, moveDistancePerFrame);
+        maxSteps = Math.max(maxSteps, frameSteps(Math.abs((double) to.getYaw() - from.getYaw()), moveAnglePerFrame));
+        maxSteps = Math.max(maxSteps, frameSteps(Math.abs((double) to.getPitch() - from.getPitch()), moveAnglePerFrame));
+        maxSteps = Math.max(maxSteps,
+                frameSteps(Math.abs((double) to.getFieldOfView() - from.getFieldOfView()), moveAnglePerFrame));
+        maxSteps = Math.max(maxSteps,
+                frameSteps(Math.abs((double) to.getTime() - (double) from.getTime()), elapsedTimePerFrame));
+        if (maxSteps >= Long.MAX_VALUE) {
+            return Long.MAX_VALUE;
+        }
+        return (long) maxSteps;
+    }
+
+    private static double frameSteps(double delta, double perFrame) {
+        if (delta <= 0) {
+            return 0.0;
+        }
+        if (perFrame <= 0) {
+            return (double) Long.MAX_VALUE;
+        }
+        double steps = delta / perFrame;
+        if (!Double.isFinite(steps) || steps >= Long.MAX_VALUE) {
+            return (double) Long.MAX_VALUE;
+        }
+        return steps;
+    }
+
+    /**
+     * Per-frame velocity at each keyframe: zero at the ends, Catmull-Rom difference over frame time inside.
+     * Pitch and field of view use Fritsch-Carlson monotone tangents so easing never overshoots valid bounds.
+     */
+    private static float[][] tangents(float[][] values, double[] knots) {
+        int n = values.length;
+        int channels = values[0].length;
+        float[][] tangents = new float[n][channels];
+        for (int k = 1; k < n - 1; k++) {
+            double span = knots[k + 1] - knots[k - 1];
+            if (span > 0) {
+                for (int c = 0; c < channels; c++) {
+                    if (c == PITCH_CHANNEL || c == FOV_CHANNEL) {
+                        tangents[k][c] = monotoneTangent(values, knots, k, c);
+                    } else {
+                        tangents[k][c] = (float) ((values[k + 1][c] - values[k - 1][c]) / span);
+                    }
+                }
+            }
+        }
+        enforceFritschCarlson(values, knots, tangents, PITCH_CHANNEL);
+        enforceFritschCarlson(values, knots, tangents, FOV_CHANNEL);
         return tangents;
+    }
+
+    private static float monotoneTangent(float[][] values, double[] knots, int k, int c) {
+        double hPrev = knots[k] - knots[k - 1];
+        double hNext = knots[k + 1] - knots[k];
+        if (hPrev <= 0 || hNext <= 0) {
+            return 0f;
+        }
+        double dPrev = (values[k][c] - values[k - 1][c]) / hPrev;
+        double dNext = (values[k + 1][c] - values[k][c]) / hNext;
+        if (dPrev == 0 || dNext == 0 || (dPrev > 0) != (dNext > 0)) {
+            return 0f;
+        }
+        double tangent = (values[k + 1][c] - values[k - 1][c]) / (hPrev + hNext);
+        double limit = 3.0 * Math.min(Math.abs(dPrev), Math.abs(dNext));
+        if (Math.abs(tangent) > limit) {
+            tangent = Math.copySign(limit, tangent);
+        }
+        return (float) tangent;
+    }
+
+    private static void enforceFritschCarlson(float[][] values, double[] knots, float[][] tangents, int c) {
+        for (int i = 0; i < values.length - 1; i++) {
+            double h = knots[i + 1] - knots[i];
+            if (h <= 0) {
+                continue;
+            }
+            double secant = (values[i + 1][c] - values[i][c]) / h;
+            if (secant == 0) {
+                tangents[i][c] = 0f;
+                tangents[i + 1][c] = 0f;
+                continue;
+            }
+            double alpha = tangents[i][c] / secant;
+            double beta = tangents[i + 1][c] / secant;
+            double norm = Math.hypot(alpha, beta);
+            if (norm > 3.0) {
+                double scale = 3.0 / norm;
+                tangents[i][c] = (float) (scale * alpha * secant);
+                tangents[i + 1][c] = (float) (scale * beta * secant);
+            }
+        }
+    }
+
+    private static float clamp(float value, float min, float max) {
+        return Math.max(min, Math.min(max, value));
     }
 
     /** Cubic Hermite between p0 and p1 with end tangents m0, m1 (per unit s), at s in [0, 1]. */

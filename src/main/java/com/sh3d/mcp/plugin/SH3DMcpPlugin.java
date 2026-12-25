@@ -137,10 +137,12 @@ public class SH3DMcpPlugin extends Plugin {
         synchronized (LOCK) {
             activeInstances.remove(this);
             if (activeInstances.isEmpty()) {
+                EXPORT_VIDEO.cancelActiveJob();
                 if (sharedServer != null && sharedServer.isRunning()) {
                     sharedServer.stop();
                     LOG.info("SH3D MCP Plugin destroyed — last Home, server stopped");
                 }
+                EXPORT_VIDEO.cancelActiveJob();
                 sharedServer = null;
             } else {
                 // The closed Home was the current context — switch to the most recent remaining
