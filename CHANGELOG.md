@@ -9,7 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `generate_shape` mesh mode can carry a texture: `texture` (a textures catalog name or an absolute image path) with `uvs`, one `[u, v]` per vertex in cm on the texture. The image repeats every `textureWidth` x `textureHeight` cm (the catalog size by default, 100 cm for image files) and is stored in the generated model, so it shows in 3D views, photos and OBJ exports. `texture` cannot be combined with `color` or `wallThickness`; invalid or non-finite `uvs` and texture sizes are rejected before changes.
+- `generate_shape` mesh mode can carry a texture: `texture` (a textures catalog name or an absolute image path) with `uvs`, one `[u, v]` per vertex in cm on the texture. The image repeats every `textureWidth` x `textureHeight` cm (the catalog size by default, 100 cm for image files) and is stored in the generated model, so it shows in 3D views, photos and OBJ exports. `texture` cannot be combined with `color` or `wallThickness`; invalid or non-finite `uvs` and texture sizes are rejected before changes. By Thomas Moeskops ([@tumispro](https://github.com/tumispro)), [PR #17](../../pull/17).
+
+### Changed
+
+- The Host/Origin tests also accept `400` for a missing `Host` in HTTP/1.1, repeated `Host` headers, or comma-separated `Host` values when a `text/html` response contains the `400 Bad Request` heading followed by a recognized `Host` diagnostic. Some JDK builds, such as 11.0.33 and 17.0.21, can return this response before the request reaches the plugin. The plugin returns `403` when its Host or Origin check rejects a request. By [@vitalybu](https://github.com/vitalybu), [PR #18](../../pull/18).
 
 ## [1.2.0] - 2026-10-21
 
