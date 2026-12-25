@@ -4,10 +4,10 @@
 [![Java 8+](https://img.shields.io/badge/Java-8%2B-orange.svg)](https://adoptium.net/)
 [![Sweet Home 3D 7.x](https://img.shields.io/badge/Sweet_Home_3D-7.x-green.svg)](https://www.sweethome3d.com/)
 
-A plugin for [Sweet Home 3D](https://www.sweethome3d.com/) that embeds an MCP (Model Context Protocol) server directly inside the application. Lets Claude and other AI assistants control Sweet Home 3D over HTTP — create walls, place furniture, render photos, and more — without any external proxy or separate server process.
+A plugin for [Sweet Home 3D](https://www.sweethome3d.com/) with a built-in HTTP MCP (Model Context Protocol) server. It lets AI assistants and coding agents control Sweet Home 3D over HTTP — create walls, place furniture, render photos, and more — without any external proxy or separate server process.
 
 ```
-Claude Desktop / Claude Code
+AI Assistant / MCP Client
          │  HTTP (JSON-RPC 2.0)
          ▼
 ┌─────────────────────────────────────┐
@@ -17,8 +17,9 @@ Claude Desktop / Claude Code
 └─────────────────────────────────────┘
 ```
 
-Claude Code connects to this endpoint directly. Claude Desktop needs a small local bridge (`mcp-remote`) in
-between — see [Claude Configuration](#claude-configuration).
+Most current MCP clients connect to this endpoint directly over Streamable HTTP (`http://127.0.0.1:9877/mcp`).
+Stdio-only clients, such as Claude Desktop, use a small local bridge (`mcp-remote`) —
+see [Connecting AI Clients](#connecting-ai-clients).
 
 ## Screenshots
 
@@ -32,7 +33,7 @@ between — see [Claude Configuration](#claude-configuration).
 |-------------|---------|
 | [Sweet Home 3D](https://www.sweethome3d.com/download.jsp) | 7.x (tested with 7.5) |
 | Java (bundled with SH3D or system) | 8 or newer |
-| [Node.js](https://nodejs.org/) | current LTS — only for Claude Desktop (runs the `mcp-remote` bridge) |
+| [Node.js](https://nodejs.org/) | current LTS — only for stdio-only clients such as Claude Desktop (runs the `mcp-remote` bridge) |
 
 The plugin works with Sweet Home 3D's bundled Java 8 runtime. Building the plugin requires JDK 11+; running it does not.
 
@@ -112,8 +113,7 @@ old token then get `401`. If token storage is unavailable, enabling authenticati
 server configured to require a token refuses to start. Token values are never written to logs or
 client configuration files.
 
-With authentication enabled, configure Claude Code using `headersHelper` or `--header`, and
-Claude Desktop using `mcp-remote --header-file`, as shown below.
+With authentication enabled, pass `Authorization: Bearer <token>` through an environment variable, a password prompt, `headersHelper`, or `mcp-remote --header-file`. See [Connecting AI Clients](#connecting-ai-clients).
 
 **Host/Origin checks apply in both modes**, to `/mcp` and `/health`. The server listens only on
 `127.0.0.1`. To protect against DNS rebinding and cross-site requests, the plugin accepts
@@ -129,22 +129,30 @@ heading followed by a diagnostic indicating which `Host` check failed.
 
 No CORS headers are sent. Request bodies are limited to 5 MB (`413`).
 
-## Claude Configuration
+## Connecting AI Clients
 
 Start Sweet Home 3D first: the MCP server exists only while the application is running.
+Examples below use the default port `9877`. If the port in **Tools → MCP Server...** is different, use the **Endpoint URL** shown there.
+None of the token examples below embed the token value. Keep it in `sh3d-mcp.token` and let the client read it.
 
-### Claude Code (recommended)
+### Direct HTTP endpoint (any MCP client)
 
-With the default token-free mode, copy `.mcp.json.example` to `.mcp.json` in your project directory,
-or register the endpoint with:
+The server speaks Streamable HTTP at `http://127.0.0.1:9877/mcp`.
 
-```bash
-claude mcp add --transport http sweethome3d http://127.0.0.1:9877/mcp
+In the default token-free mode, copy `.mcp.json.example` to `.mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "sweethome3d": {
+      "type": "http",
+      "url": "http://127.0.0.1:9877/mcp"
+    }
+  }
+}
 ```
 
-**When token authentication is enabled**, use the following `.mcp.json`. `headersHelper` reads the
-token file on every connect, so the token is never copied into the config and a rotation is picked
-up automatically (macOS path shown; adjust for your OS):
+When token authentication is enabled, add the header. `<token>` is a placeholder, not the contents of `sh3d-mcp.token`:
 
 ```json
 {
@@ -152,25 +160,214 @@ up automatically (macOS path shown; adjust for your OS):
     "sweethome3d": {
       "type": "http",
       "url": "http://127.0.0.1:9877/mcp",
-      "headersHelper": "printf '{\"Authorization\":\"Bearer %s\"}' \"$(cat \"$HOME/Library/Application Support/eTeks/Sweet Home 3D/plugins/sh3d-mcp.token\")\""
+      "headers": {
+        "Authorization": "Bearer <token>"
+      }
     }
   }
 }
 ```
 
-Alternatively, with a static header (you must update it after a rotation):
+### Claude Code
+
+In the default token-free mode, copy `.mcp.json.example` to `.mcp.json`, or register the endpoint with:
+
+```bash
+claude mcp add --transport http sweethome3d http://127.0.0.1:9877/mcp
+```
+
+When token authentication is enabled, `headersHelper` reads `sh3d-mcp.token` on every connect, so the token is not copied into the config and a rotation is picked up automatically. The helper exits non-zero when the file is missing, empty, or only whitespace. POSIX form (macOS path shown; on Linux the file is `~/.eteks/sweethome3d/plugins/sh3d-mcp.token` — use the absolute path):
+
+```json
+{
+  "mcpServers": {
+    "sweethome3d": {
+      "type": "http",
+      "url": "http://127.0.0.1:9877/mcp",
+      "headersHelper": "t=$(cat '/Users/<you>/Library/Application Support/eTeks/Sweet Home 3D/plugins/sh3d-mcp.token') && t=$(printf '%s' \"$t\" | tr -d ' \\t\\r\\n') && [ -n \"$t\" ] && printf '{\"Authorization\":\"Bearer %s\"}' \"$t\""
+    }
+  }
+}
+```
+
+**Tools → MCP Server...** generates a ready `headersHelper` for the current operating system, including PowerShell on Windows:
+
+```text
+powershell -NoProfile -Command "$ErrorActionPreference='Stop'; $t=(Get-Content -Raw -LiteralPath '<path>').Trim(); if(-not $t){exit 1}; ConvertTo-Json -Compress @{Authorization='Bearer '+$t}"
+```
+
+`<path>` is the absolute path of `sh3d-mcp.token`. A path that contains `%` or `"` is emitted as a parenthesized PowerShell expression (`[char]37` and `[char]34`) so `cmd.exe` does not expand `%VAR%` or break `-Command "..."`. PowerShell single quotes in the path (`'`, U+2018, U+2019, U+201A, U+201B) are doubled.
+
+A static header works too. Replace `<token>` locally and update it after a rotation:
 
 ```bash
 claude mcp add --transport http sweethome3d http://127.0.0.1:9877/mcp \
   --header "Authorization: Bearer <token>"
 ```
 
-### Claude Desktop
+### OpenAI Codex CLI
+
+In the default token-free mode:
+
+```bash
+codex mcp add sweethome3d --url http://127.0.0.1:9877/mcp
+```
+
+or `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.sweethome3d]
+url = "http://127.0.0.1:9877/mcp"
+```
+
+When token authentication is enabled, export `SH3D_MCP_TOKEN` from `sh3d-mcp.token` and pass the environment variable. The token value stays out of `config.toml`:
+
+```bash
+export SH3D_MCP_TOKEN="$(cat /absolute/path/to/sh3d-mcp.token)"
+codex mcp add sweethome3d --url http://127.0.0.1:9877/mcp \
+  --bearer-token-env-var SH3D_MCP_TOKEN
+```
+
+```toml
+[mcp_servers.sweethome3d]
+url = "http://127.0.0.1:9877/mcp"
+bearer_token_env_var = "SH3D_MCP_TOKEN"
+```
+
+### Gemini CLI
+
+Gemini CLI uses `httpUrl` for Streamable HTTP. It does not use `url` for this transport.
+
+In the default token-free mode:
+
+```bash
+gemini mcp add --transport http sweethome3d http://127.0.0.1:9877/mcp
+```
+
+or `~/.gemini/settings.json`:
+
+```json
+{
+  "mcpServers": {
+    "sweethome3d": {
+      "httpUrl": "http://127.0.0.1:9877/mcp"
+    }
+  }
+}
+```
+
+When token authentication is enabled, export `SH3D_MCP_TOKEN` from `sh3d-mcp.token` as in the Codex example. Single quotes keep the shell from expanding `$SH3D_MCP_TOKEN`; Gemini CLI expands it:
+
+```bash
+gemini mcp add --transport http sweethome3d http://127.0.0.1:9877/mcp \
+  -H 'Authorization: Bearer $SH3D_MCP_TOKEN'
+```
+
+```json
+{
+  "mcpServers": {
+    "sweethome3d": {
+      "httpUrl": "http://127.0.0.1:9877/mcp",
+      "headers": {
+        "Authorization": "Bearer $SH3D_MCP_TOKEN"
+      }
+    }
+  }
+}
+```
+
+### Cursor
+
+`~/.cursor/mcp.json`, token-free:
+
+```json
+{
+  "mcpServers": {
+    "sweethome3d": {
+      "url": "http://127.0.0.1:9877/mcp"
+    }
+  }
+}
+```
+
+When token authentication is enabled, Cursor expands `${env:SH3D_MCP_TOKEN}` from the environment. Set `SH3D_MCP_TOKEN` from `sh3d-mcp.token`; do not paste the token into this file:
+
+```json
+{
+  "mcpServers": {
+    "sweethome3d": {
+      "url": "http://127.0.0.1:9877/mcp",
+      "headers": {
+        "Authorization": "Bearer ${env:SH3D_MCP_TOKEN}"
+      }
+    }
+  }
+}
+```
+
+### VS Code / GitHub Copilot
+
+`.vscode/mcp.json` uses the root key `"servers"`. Token-free:
+
+```json
+{
+  "servers": {
+    "sweethome3d": {
+      "type": "http",
+      "url": "http://127.0.0.1:9877/mcp"
+    }
+  }
+}
+```
+
+When token authentication is enabled, **VS Code Local** asks for the token with a password prompt (`inputs`). `.vscode/mcp.json` with `${input:sh3d-mcp-token}` works in VS Code Local. The value is not stored in the file:
+
+```json
+{
+  "inputs": [
+    {
+      "type": "promptString",
+      "id": "sh3d-mcp-token",
+      "description": "Sweet Home 3D MCP bearer token",
+      "password": true
+    }
+  ],
+  "servers": {
+    "sweethome3d": {
+      "type": "http",
+      "url": "http://127.0.0.1:9877/mcp",
+      "headers": {
+        "Authorization": "Bearer ${input:sh3d-mcp-token}"
+      }
+    }
+  }
+}
+```
+
+**GitHub Copilot CLI / agent harness** does not support interactive `${input:...}` prompts. Do not hardcode the token. Set `SH3D_MCP_TOKEN` from `sh3d-mcp.token` and use the header `"Authorization": "Bearer ${SH3D_MCP_TOKEN}"`, for example in `~/.copilot/mcp-config.json`:
+
+```json
+{
+  "mcpServers": {
+    "sweethome3d": {
+      "type": "http",
+      "url": "http://127.0.0.1:9877/mcp",
+      "headers": {
+        "Authorization": "Bearer ${SH3D_MCP_TOKEN}"
+      },
+      "tools": ["*"]
+    }
+  }
+}
+```
+
+### Claude Desktop and stdio-only clients
 
 Claude Desktop does not load `"type": "http"` entries from `claude_desktop_config.json` — such an entry is ignored.
-It starts MCP servers as local commands, so the plugin is reached through a pinned
+Stdio-only clients start a local command. Reach the plugin through a pinned
 [`mcp-remote`](https://www.npmjs.com/package/mcp-remote) bridge (requires [Node.js](https://nodejs.org/)).
-In the default token-free mode, add this to `claude_desktop_config.json`:
+
+Token-free `claude_desktop_config.json`:
 
 ```json
 {
@@ -183,9 +380,7 @@ In the default token-free mode, add this to `claude_desktop_config.json`:
 }
 ```
 
-**When token authentication is enabled**, add `--header-file` and the absolute path to the headers
-file as below (macOS path shown). The token is read from that file and never appears in the config
-or on the process command line:
+When token authentication is enabled, add `--header-file` and the absolute path to `sh3d-mcp.token.headers` (macOS path shown). The token is read from that file and does not appear in the config or on the process command line:
 
 ```json
 {
@@ -193,20 +388,20 @@ or on the process command line:
     "sweethome3d": {
       "command": "npx",
       "args": [
-        "-y", "mcp-remote@0.14.3", "http://127.0.0.1:9877/mcp",
-        "--header-file", "/Users/<you>/Library/Application Support/eTeks/Sweet Home 3D/plugins/sh3d-mcp.token.headers"
+        "-y",
+        "mcp-remote@0.14.3",
+        "http://127.0.0.1:9877/mcp",
+        "--header-file",
+        "/Users/<you>/Library/Application Support/eTeks/Sweet Home 3D/plugins/sh3d-mcp.token.headers"
       ]
     }
   }
 }
 ```
 
-Then quit Claude Desktop completely and start it again.
+Quit the stdio client completely and start it again after changing this file.
 
-> The built-in **"Auto-configure Claude Desktop"** button in **Tools → MCP Server...** writes this
-> entry for the current token mode, including the headers path only when authentication is enabled
-> (and keeps a `.bak` copy of the previous config). The **Copy to Clipboard** button uses the same mode.
-> Configure the client again after changing token mode, and restart Claude Desktop after rotating the token.
+> **Tools → MCP Server...** shows **Endpoint URL** (**Copy URL**) and a **Client** dropdown (**Copy to Clipboard**) for the current port and token mode. The plugin does not modify configuration files of external clients.
 
 ## Available Commands
 
@@ -381,7 +576,7 @@ The plugin is a single self-contained component with no external runtime depende
 - **`command`** — registry and interfaces; 48 handlers in `command.handler`, generators in `command.shape`, shared helpers in `command.util`
 - **`bridge`** — Thread-safe Sweet Home 3D API wrapper (`HomeAccessor` via EDT, `CheckpointManager`, `ObjectResolver`)
 - **`protocol`** — Hand-written JSON parser (zero external dependencies)
-- **`config`** — Plugin settings, `AuthTokenStore`, Claude Desktop auto-configurator
+- **`config`** — Plugin settings, `AuthTokenStore`, `McpClientConfigGenerator`
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the full design, ADR decisions, and sequence diagrams.
 

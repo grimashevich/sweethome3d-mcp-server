@@ -21,7 +21,7 @@ public interface CommandDescriptor {
     }
 
     /**
-     * Описание для Claude (на английском, 1-3 предложения).
+     * Описание команды для MCP-клиента (на английском, 1-3 предложения).
      */
     String getDescription();
 

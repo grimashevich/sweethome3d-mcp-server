@@ -31,19 +31,16 @@ class McpPluginI18nTest {
         "dialog.status.starting", "dialog.status.stopping",
         "dialog.button.start", "dialog.button.stop",
         "dialog.button.checkUpdates", "dialog.button.checking",
-        "dialog.button.close", "dialog.button.copyClipboard",
-        "dialog.button.autoConfigure", "dialog.button.autoConfigure.tooltip",
-        "dialog.config.border", "dialog.link.github",
+        "dialog.button.close", "dialog.button.copyClipboard", "dialog.button.copyUrl",
+        "dialog.endpoint.label", "dialog.client.label",
+        "dialog.config.border", "dialog.config.hint", "dialog.link.github",
         "dialog.context.copy", "dialog.context.selectAll",
         "dialog.error.title", "dialog.error.portRange",
         "dialog.error.portInvalid", "dialog.error.startFailed",
         "dialog.update.failed.title", "dialog.update.failed.message",
         "dialog.update.available.title", "dialog.update.available.message",
         "dialog.update.upToDate.title", "dialog.update.upToDate.message",
-        "dialog.clipboard.title", "dialog.clipboard.message",
-        "dialog.configure.confirm.title", "dialog.configure.confirm.message",
-        "dialog.configure.success.title", "dialog.configure.created.message",
-        "dialog.configure.updated.message", "dialog.configure.error",
+        "dialog.clipboard.title", "dialog.clipboard.message", "dialog.clipboard.urlCopied",
         "dialog.token.label", "dialog.button.copyToken", "dialog.button.rotateToken",
         "dialog.token.copied.message", "dialog.token.rotate.title",
         "dialog.token.rotate.confirm", "dialog.token.rotate.error",
@@ -56,9 +53,7 @@ class McpPluginI18nTest {
         "dialog.version.text", "dialog.status.running",
         "dialog.error.portInvalid", "dialog.error.startFailed",
         "dialog.update.available.message", "dialog.update.upToDate.message",
-        "dialog.configure.created.message",
-        "dialog.configure.updated.message", "dialog.configure.error",
-        "dialog.token.rotate.error", "dialog.token.require.error",
+        "dialog.config.hint", "dialog.token.rotate.error", "dialog.token.require.error",
         "dialog.token.configWarning.message"
     };
 
@@ -106,6 +101,20 @@ class McpPluginI18nTest {
             assertDoesNotThrow(() -> bundle.getString(key),
                 "Missing key '" + key + "' for locale: " + locale);
         }
+    }
+
+    @ParameterizedTest
+    @MethodSource("allLocales")
+    void localeFileContainsExactlyTheExpectedKeys(Locale locale) throws Exception {
+        String resource = "/com/sh3d/mcp/plugin/McpPlugin_" + locale.toString() + ".properties";
+        Properties properties = new Properties();
+        try (java.io.InputStream input = getClass().getResourceAsStream(resource)) {
+            assertNotNull(input, "Missing resource: " + resource);
+            properties.load(input);
+        }
+        assertEquals(51, EXPECTED_KEYS.length);
+        assertEquals(new HashSet<>(Arrays.asList(EXPECTED_KEYS)), properties.stringPropertyNames(),
+            "Key mismatch in " + resource);
     }
 
     @ParameterizedTest
