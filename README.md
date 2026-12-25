@@ -107,12 +107,18 @@ With authentication enabled, configure Claude Code using `headersHelper` or `--h
 Claude Desktop using `mcp-remote --header-file`, as shown below.
 
 **Host/Origin checks apply in both modes**, to `/mcp` and `/health`. The server listens only on
-`127.0.0.1` and rejects (`403`) any request whose `Host` is not `127.0.0.1:<port>` or
-`localhost:<port>`, or that carries an `Origin` other than `http://127.0.0.1:<port>` /
-`http://localhost:<port>` (DNS-rebinding and cross-site protection). No CORS headers are sent.
-Host and Origin comparisons ignore case; repeated or comma-separated values are rejected.
-On port 80, the same addresses without `:80` are also accepted.
-Request bodies are limited to 5 MB (`413`).
+`127.0.0.1`. To protect against DNS rebinding and cross-site requests, the plugin accepts
+`127.0.0.1:<port>` or `localhost:<port>` as `Host` and `http://127.0.0.1:<port>` or
+`http://localhost:<port>` as `Origin` when supplied. On port 80, the same addresses without
+`:80` are also accepted. Comparisons ignore case. The plugin returns `403` for a missing
+`Host`, a disallowed `Host` or `Origin` value, or repeated or comma-separated values.
+
+In some JDK builds, such as 11.0.33 and 17.0.21, Java's built-in HTTP server can return
+`400` before the request reaches the plugin if `Host` is missing in HTTP/1.1, repeated, or
+contains comma-separated values. The response has a `text/html` body with a `400 Bad Request`
+heading followed by a diagnostic indicating which `Host` check failed.
+
+No CORS headers are sent. Request bodies are limited to 5 MB (`413`).
 
 ## Claude Configuration
 
@@ -432,6 +438,7 @@ Code contributions:
 - Rolfy N. Montufar ([@rolfymontufar](https://github.com/rolfymontufar)) — dimension line editing and deletion ([PR #6](../../pull/6)).
 - Oskar Lindh ([@Olindh](https://github.com/Olindh)) — security fixes for HTTP requests and home-file loading.
 - [@SharonSx](https://github.com/SharonSx) — label editing and deletion ([PR #14](../../pull/14)).
+- Vitaly Bukhovsky ([@vitalybu](https://github.com/vitalybu)) — Host/Origin test compatibility across JDK builds ([PR #18](../../pull/18)).
 
 Thank you for detailed bug reports:
 
