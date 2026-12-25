@@ -46,11 +46,14 @@ jobs:
           curl -L --retry 3 -o lib/SweetHome3D.jar \
             "https://unlimited.dl.sourceforge.net/project/sweethome3d/SweetHome3D/SweetHome3D-7.5/SweetHome3D-7.5.jar"
 
+      - name: Extract jmf.jar
+        run: unzip -o -j lib/SweetHome3D.jar jmf.jar -d lib
+
       - name: Install Xvfb
         run: sudo apt-get install -y xvfb
 
       - name: Build and test
-        run: xvfb-run --auto-servernum mvn verify --no-transfer-progress
+        run: xvfb-run --auto-servernum bash mvnw verify --no-transfer-progress
 
       - name: Test in Turkish locale
         if: matrix.java == '11'
@@ -119,6 +122,9 @@ jobs:
           curl -fL --retry 5 --retry-all-errors -C - -o lib/SweetHome3D.jar \
             "https://unlimited.dl.sourceforge.net/project/sweethome3d/SweetHome3D/SweetHome3D-7.5/SweetHome3D-7.5.jar"
 
+      - name: Extract jmf.jar
+        run: unzip -o -j lib/SweetHome3D.jar jmf.jar -d lib
+
       - name: Install Xvfb
         run: sudo apt-get install -y xvfb
 
@@ -177,8 +183,11 @@ jobs:
           curl -L --retry 3 -o lib/SweetHome3D.jar \
             "https://unlimited.dl.sourceforge.net/project/sweethome3d/SweetHome3D/SweetHome3D-7.5/SweetHome3D-7.5.jar"
 
+      - name: Extract jmf.jar
+        run: unzip -o -j lib/SweetHome3D.jar jmf.jar -d lib
+
       - name: Build plugin
-        run: mvn package -DskipTests --no-transfer-progress
+        run: bash mvnw package -DskipTests --no-transfer-progress
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
