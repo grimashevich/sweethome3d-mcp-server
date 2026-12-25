@@ -1,18 +1,36 @@
 package com.sh3d.mcp.command.shape;
 
+import com.eteks.sweethome3d.model.CatalogTexture;
+import com.eteks.sweethome3d.model.TexturesCatalog;
 import com.sh3d.mcp.bridge.HomeAccessor;
+import com.sh3d.mcp.command.util.CatalogSearchUtil;
 import com.sh3d.mcp.protocol.Request;
 import com.sh3d.mcp.protocol.Response;
 
+import javax.imageio.ImageIO;
+import javax.imageio.ImageReader;
+import javax.imageio.stream.ImageInputStream;
 import javax.media.j3d.BranchGroup;
 import javax.vecmath.Point3f;
+import javax.vecmath.TexCoord2f;
 
+import java.awt.image.BufferedImage;
+import java.io.File;
+import java.io.FilterInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.channels.Channels;
+import java.nio.channels.FileChannel;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 /**
  * Generates 3D shapes from arbitrary triangle meshes (vertices + triangle indices).
@@ -21,8 +39,17 @@ import java.util.Set;
  * <p>When {@code wallThickness} is specified, the thin shell mesh is solidified:
  * an inner surface is created by offsetting each vertex inward along its averaged normal,
  * the inner surface winding is reversed, and boundary edges are connected with side faces.</p>
+ *
+ * <p>When {@code texture} and {@code uvs} are specified, the mesh carries its own texture:
+ * {@code uvs} gives each vertex a [u, v] position in cm on the texture, and the image repeats
+ * every {@code textureWidth} x {@code textureHeight} cm. The texture is either a name from the
+ * textures catalog (whose size is used by default) or a path to an image file.</p>
  */
 public final class MeshShapeGenerator implements ShapeGenerator {
+
+    private static final Logger LOG = Logger.getLogger(MeshShapeGenerator.class.getName());
+    private static final long MAX_TEXTURE_FILE_BYTES = 32L * 1024 * 1024;
+    private static final long MAX_TEXTURE_PIXELS = 16L * 1024 * 1024;
 
     @Override
     public Response execute(Request request, HomeAccessor accessor) {
@@ -90,6 +117,57 @@ public final class MeshShapeGenerator implements ShapeGenerator {
 
         Integer colorValue = ShapeGeneratorSupport.parseColor(request);
 
+        // Optional: texture + uvs
+        Map<String, Object> params = request.getParams();
+        boolean hasTexture = params.get("texture") != null;
+        boolean hasUvs = params.get("uvs") != null;
+        boolean hasTextureWidth = params.get("textureWidth") != null;
+        boolean hasTextureHeight = params.get("textureHeight") != null;
+        float[][] uvs = null;
+        TextureImage textureImage = null;
+        if (hasTexture || hasUvs) {
+            if (!hasTexture || !hasUvs) {
+                return Response.error("Parameters 'texture' and 'uvs' must be given together");
+            }
+            if (wallThickness > 0) {
+                return Response.error("Parameter 'texture' cannot be combined with 'wallThickness'");
+            }
+            if (params.get("color") != null) {
+                return Response.error("Use either 'color' or 'texture', not both");
+            }
+            if (!(params.get("uvs") instanceof List)
+                    || (uvs = parsePoints2D((List<?>) params.get("uvs"))) == null) {
+                return Response.error("Invalid uvs format: each must be [u, v] with finite numeric values (cm)");
+            }
+            if (uvs.length != vertices.length) {
+                return Response.error("Parameter 'uvs' must have one [u, v] per vertex ("
+                        + vertices.length + " expected, got " + uvs.length + ")");
+            }
+            try {
+                textureImage = resolveTexture(request, accessor);
+            } catch (IllegalArgumentException e) {
+                return Response.error(e.getMessage());
+            }
+        } else if (hasTextureWidth || hasTextureHeight) {
+            return Response.error("Parameters 'textureWidth' and 'textureHeight' require 'texture' and 'uvs'");
+        }
+
+        // Precompute and validate scaled texture coordinates before building geometry
+        float[][] scaledUvs = null;
+        if (textureImage != null) {
+            scaledUvs = new float[uvs.length][2];
+            for (int i = 0; i < uvs.length; i++) {
+                float tu = (float) ((double) uvs[i][0] / textureImage.width);
+                float tv = (float) ((double) uvs[i][1] / textureImage.height);
+                if (!Float.isFinite(tu) || !Float.isFinite(tv)) {
+                    return Response.error(
+                            "Scaled texture coordinates from 'uvs' and 'textureWidth'/'textureHeight' must be finite");
+                }
+                scaledUvs[i][0] = tu;
+                scaledUvs[i][1] = tv;
+            }
+        }
+
         // Build geometry in J3D coordinates
         // Input: x = SH3D X (right), y = SH3D Y (down in plan), z = height (up)
         // J3D:   X = SH3D X,         Y = height (up),            Z = SH3D Y
@@ -107,7 +185,22 @@ public final class MeshShapeGenerator implements ShapeGenerator {
         }
 
         Point3f[] coordArray = coords.toArray(new Point3f[0]);
-        ShapeGeneratorSupport.addShapeToRoot(root, coordArray, transparency);
+        if (textureImage != null) {
+            List<TexCoord2f> texCoords = new ArrayList<>();
+            for (int[] tri : triangles) {
+                for (int idx : tri) {
+                    texCoords.add(new TexCoord2f(scaledUvs[idx][0], scaledUvs[idx][1]));
+                }
+            }
+            try {
+                ShapeGeneratorSupport.addTexturedShapeToRoot(root, coordArray,
+                        texCoords.toArray(new TexCoord2f[0]), textureImage.image, transparency);
+            } catch (IllegalArgumentException e) {
+                return Response.error(e.getMessage());
+            }
+        } else {
+            ShapeGeneratorSupport.addShapeToRoot(root, coordArray, transparency);
+        }
 
         // Compute bounding box from all generated coords (J3D: x, y=up, z)
         float minX = Float.MAX_VALUE, maxX = -Float.MAX_VALUE;
@@ -288,7 +381,298 @@ public final class MeshShapeGenerator implements ShapeGenerator {
         v[2] /= len;
     }
 
+    // ======================== TEXTURE ========================
+
+    /** Texture image with the size in cm that one repeat covers. */
+    private static final class TextureImage {
+        final BufferedImage image;
+        final float width;
+        final float height;
+
+        TextureImage(BufferedImage image, float width, float height) {
+            this.image = image;
+            this.width = width;
+            this.height = height;
+        }
+    }
+
+    /**
+     * Resolves 'texture' as a textures catalog name first, then as an image file path.
+     * 'textureWidth' / 'textureHeight' override the catalog size (default 100 cm for files).
+     *
+     * @throws IllegalArgumentException with a message for the client
+     */
+    private static TextureImage resolveTexture(Request request, HomeAccessor accessor) {
+        String texture = request.getString("texture");
+        if (texture == null || texture.trim().isEmpty()) {
+            throw new IllegalArgumentException("Parameter 'texture' must not be empty");
+        }
+
+        Map<String, Object> params = request.getParams();
+        Object rawWidth = params.get("textureWidth");
+        Float overrideWidth = rawWidth != null ? parsePositiveFiniteFloat(rawWidth, "textureWidth") : null;
+        Object rawHeight = params.get("textureHeight");
+        Float overrideHeight = rawHeight != null ? parsePositiveFiniteFloat(rawHeight, "textureHeight") : null;
+
+        float width = 100f;
+        float height = 100f;
+        BufferedImage image = null;
+
+        TexturesCatalog catalog = accessor.getTexturesCatalog();
+        CatalogTexture found = null;
+        if (catalog != null) {
+            CatalogSearchUtil.TextureSearchResult result = CatalogSearchUtil.findTexture(catalog, texture, null);
+            if (result.isFound()) {
+                found = result.getFound();
+            }
+        }
+        try {
+            if (found != null) {
+                width = found.getWidth();
+                height = found.getHeight();
+                if (found.getImage() == null) {
+                    throw new IllegalArgumentException("Texture '" + texture + "' has no readable image");
+                }
+                try (InputStream in = found.getImage().openStream();
+                     ImageInputStream iis = ImageIO.createImageInputStream(in)) {
+                    image = readImageSafely(iis, texture);
+                }
+            } else {
+                File file = new File(texture);
+                if (!file.isAbsolute() || !file.isFile()) {
+                    throw new IllegalArgumentException("Texture not found: '" + texture
+                            + "'. Use a name from list_textures_catalog or an absolute path to an image file");
+                }
+                try (FileChannel channel = FileChannel.open(file.toPath(), StandardOpenOption.READ)) {
+                    if (channel.size() > MAX_TEXTURE_FILE_BYTES) {
+                        throw new FileSizeLimitExceededException(fileSizeLimitMessage(texture));
+                    }
+                    try (BoundedInputStream boundedIn = new BoundedInputStream(
+                                 Channels.newInputStream(channel), MAX_TEXTURE_FILE_BYTES, texture);
+                         ImageInputStream iis = ImageIO.createImageInputStream(boundedIn)) {
+                        image = readImageSafely(iis, texture);
+                        if (boundedIn.isLimitExceeded()) {
+                            throw new FileSizeLimitExceededException(fileSizeLimitMessage(texture));
+                        }
+                    }
+                }
+            }
+        } catch (FileSizeLimitExceededException e) {
+            throw new IllegalArgumentException(e.getMessage(), e);
+        } catch (IllegalArgumentException e) {
+            FileSizeLimitExceededException limitExceeded = findSizeLimitCause(e);
+            if (limitExceeded != null) {
+                throw new IllegalArgumentException(limitExceeded.getMessage(), limitExceeded);
+            }
+            throw e;
+        } catch (IOException | RuntimeException e) {
+            FileSizeLimitExceededException limitExceeded = findSizeLimitCause(e);
+            if (limitExceeded != null) {
+                throw new IllegalArgumentException(limitExceeded.getMessage(), limitExceeded);
+            }
+            String detail = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+            throw new IllegalArgumentException("Could not read texture '" + texture + "': " + detail, e);
+        } catch (OutOfMemoryError e) {
+            LOG.log(Level.SEVERE, "Out of memory decoding texture: " + texture, e);
+            throw new IllegalArgumentException("Texture '" + texture + "' is too large to decode (out of memory)");
+        }
+        if (image == null) {
+            throw new IllegalArgumentException("Texture '" + texture + "' is not a readable image (PNG, JPEG, GIF or BMP)");
+        }
+
+        if (overrideWidth != null) {
+            width = overrideWidth;
+        }
+        if (overrideHeight != null) {
+            height = overrideHeight;
+        }
+        if (!Float.isFinite(width) || width <= 0f || !Float.isFinite(height) || height <= 0f) {
+            throw new IllegalArgumentException(
+                    "Parameters 'textureWidth' and 'textureHeight' must be finite positive numbers (cm)");
+        }
+        return new TextureImage(image, width, height);
+    }
+
+    private static String fileSizeLimitMessage(String texture) {
+        return "Texture '" + texture + "' exceeds maximum file size limit ("
+                + (MAX_TEXTURE_FILE_BYTES / (1024 * 1024)) + " MB)";
+    }
+
+    private static FileSizeLimitExceededException findSizeLimitCause(Throwable error) {
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof FileSizeLimitExceededException) {
+                return (FileSizeLimitExceededException) cause;
+            }
+        }
+        return null;
+    }
+
+    /** Thrown when reading a texture file exceeds {@link #MAX_TEXTURE_FILE_BYTES}. */
+    private static final class FileSizeLimitExceededException extends IOException {
+        FileSizeLimitExceededException(String message) {
+            super(message);
+        }
+    }
+
+    /**
+     * Input stream wrapper that enforces a hard ceiling on bytes read from the underlying stream.
+     */
+    private static final class BoundedInputStream extends FilterInputStream {
+        private final long maxBytes;
+        private final String texture;
+        private long bytesRead;
+        private boolean limitExceeded;
+
+        BoundedInputStream(InputStream in, long maxBytes, String texture) {
+            super(in);
+            this.maxBytes = maxBytes;
+            this.texture = texture;
+        }
+
+        boolean isLimitExceeded() {
+            return limitExceeded;
+        }
+
+        private void recordBytes(long count) throws FileSizeLimitExceededException {
+            bytesRead += count;
+            if (bytesRead > maxBytes) {
+                limitExceeded = true;
+                throw new FileSizeLimitExceededException(fileSizeLimitMessage(texture));
+            }
+        }
+
+        @Override
+        public int read() throws IOException {
+            if (limitExceeded) {
+                throw new FileSizeLimitExceededException(fileSizeLimitMessage(texture));
+            }
+            int value = in.read();
+            if (value != -1) {
+                recordBytes(1);
+            }
+            return value;
+        }
+
+        @Override
+        public int read(byte[] b, int off, int len) throws IOException {
+            if (limitExceeded) {
+                throw new FileSizeLimitExceededException(fileSizeLimitMessage(texture));
+            }
+            if (len == 0) {
+                return in.read(b, off, 0);
+            }
+            long remaining = maxBytes - bytesRead;
+            int maxToRead = (int) Math.min(len, remaining + 1);
+            int count = in.read(b, off, maxToRead);
+            if (count > 0) {
+                recordBytes(count);
+            }
+            return count;
+        }
+
+        @Override
+        public long skip(long n) throws IOException {
+            if (limitExceeded) {
+                throw new FileSizeLimitExceededException(fileSizeLimitMessage(texture));
+            }
+            if (n <= 0) {
+                return 0;
+            }
+            long remaining = maxBytes - bytesRead;
+            long maxToSkip = Math.min(n, remaining + 1);
+            long skipped = in.skip(maxToSkip);
+            if (skipped > 0) {
+                recordBytes(skipped);
+            }
+            return skipped;
+        }
+
+        @Override
+        public boolean markSupported() {
+            return false;
+        }
+    }
+
+    /**
+     * Reads an image after checking its header dimensions against {@link #MAX_TEXTURE_PIXELS}.
+     */
+    private static BufferedImage readImageSafely(ImageInputStream iis, String texture) throws IOException {
+        if (iis == null) {
+            return null;
+        }
+        Iterator<ImageReader> readers = ImageIO.getImageReaders(iis);
+        if (!readers.hasNext()) {
+            return null;
+        }
+        ImageReader reader = readers.next();
+        try {
+            reader.setInput(iis, false, true);
+            int imgWidth = reader.getWidth(0);
+            int imgHeight = reader.getHeight(0);
+            if (imgWidth <= 0 || imgHeight <= 0) {
+                throw new IllegalArgumentException("Texture '" + texture
+                        + "' has invalid image dimensions (" + imgWidth + "x" + imgHeight + ")");
+            }
+            if ((long) imgWidth * imgHeight > MAX_TEXTURE_PIXELS) {
+                throw new IllegalArgumentException("Texture '" + texture + "' dimensions ("
+                        + imgWidth + "x" + imgHeight + ") exceed maximum pixel limit ("
+                        + MAX_TEXTURE_PIXELS + " pixels)");
+            }
+            try {
+                return reader.read(0);
+            } catch (RuntimeException e) {
+                String detail = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+                throw new IllegalArgumentException("Could not read texture '" + texture + "': " + detail, e);
+            }
+        } finally {
+            reader.dispose();
+        }
+    }
+
+    /**
+     * Parses a finite positive float from a {@link Number} or numeric {@link String}.
+     */
+    private static float parsePositiveFiniteFloat(Object raw, String paramName) {
+        float value;
+        if (raw instanceof Number) {
+            value = ((Number) raw).floatValue();
+        } else if (raw instanceof String) {
+            try {
+                value = Float.parseFloat((String) raw);
+            } catch (NumberFormatException e) {
+                throw new IllegalArgumentException(
+                        "Parameter '" + paramName + "' must be a finite positive number (cm), got: " + raw);
+            }
+        } else {
+            throw new IllegalArgumentException(
+                    "Parameter '" + paramName + "' must be a finite positive number (cm), got: " + raw);
+        }
+        if (!Float.isFinite(value) || value <= 0f) {
+            throw new IllegalArgumentException(
+                    "Parameter '" + paramName + "' must be a finite positive number (cm), got: " + raw);
+        }
+        return value;
+    }
+
     // ======================== PARSING ========================
+
+    private float[][] parsePoints2D(List<?> list) {
+        float[][] points = new float[list.size()][2];
+        for (int i = 0; i < list.size(); i++) {
+            Object item = list.get(i);
+            if (!(item instanceof List)) return null;
+            List<?> point = (List<?>) item;
+            if (point.size() != 2) return null;
+            try {
+                points[i][0] = ShapeGeneratorSupport.toFloat(point.get(0));
+                points[i][1] = ShapeGeneratorSupport.toFloat(point.get(1));
+            } catch (Exception e) {
+                return null;
+            }
+            if (!Float.isFinite(points[i][0]) || !Float.isFinite(points[i][1])) return null;
+        }
+        return points;
+    }
 
     private float[][] parsePoints3D(List<?> list) {
         float[][] points = new float[list.size()][3];

@@ -154,5 +154,6 @@ class HomeAccessorTest {
         HomeAccessor nullPrefsAccessor = new HomeAccessor(home, null);
         assertSame(home, nullPrefsAccessor.getHome());
         assertNull(nullPrefsAccessor.getUserPreferences());
+        assertNull(nullPrefsAccessor.getTexturesCatalog());
     }
 }

@@ -38,9 +38,9 @@ public class HomeAccessor {
         return userPreferences.getFurnitureCatalog();
     }
 
-    /** Returns the textures catalog from user preferences. */
+    /** Returns the textures catalog from user preferences, or {@code null} if unavailable. */
     public TexturesCatalog getTexturesCatalog() {
-        return userPreferences.getTexturesCatalog();
+        return userPreferences != null ? userPreferences.getTexturesCatalog() : null;
     }
 
     /**

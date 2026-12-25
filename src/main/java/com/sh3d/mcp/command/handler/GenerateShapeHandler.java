@@ -87,6 +87,12 @@ public class GenerateShapeHandler implements CommandHandler, CommandDescriptor {
         if (error != null) {
             return error;
         }
+        if ("mesh".equals(params.get("mode"))) {
+            error = ValidationUtil.validateFiniteInputs(params, "uvs", "textureWidth", "textureHeight");
+            if (error != null) {
+                return error;
+            }
+        }
         // A string such as "1e0040" is hexadecimal RGB, not a decimal exponent.
         Object color = params.get("color");
         if (color instanceof Number) {
@@ -134,6 +140,10 @@ public class GenerateShapeHandler implements CommandHandler, CommandDescriptor {
                 + "All coordinates are in centimeters. "
                 + "In extrude mode, polygon points use SH3D plan coordinates (X right, Y down). "
                 + "In mesh mode, vertices are [x, y, z] where x/y are plan coordinates and z is height above floor. "
+                + "Mesh mode can carry a texture: pass 'texture' (textures catalog name or absolute image path) "
+                + "and 'uvs' ([u, v] per vertex, in cm on the texture) instead of 'color' "
+                + "(cannot be combined with 'wallThickness'); "
+                + "the image repeats every textureWidth x textureHeight cm (catalog size by default). "
                 + "All modes support optional: name, color (#RRGGBB or integer), transparency (0-1), elevation, x, y, angle.";
     }
 
@@ -226,7 +236,21 @@ public class GenerateShapeHandler implements CommandHandler, CommandDescriptor {
                 // Mesh wallThickness
                 .number("wallThickness", "Mesh mode only. Wall thickness in cm. "
                         + "When set, the thin shell mesh is solidified: outer surface + inner surface (offset inward) "
-                        + "+ side faces on boundary edges. Must be positive.")
+                        + "+ side faces on boundary edges. Must be positive; cannot be combined with 'texture'.")
+
+                // Mesh texture
+                .string("texture", "Mesh mode only. Texture for the mesh: a name from list_textures_catalog, "
+                        + "or an absolute path to a PNG, JPEG, GIF or BMP image. "
+                        + "Requires 'uvs'; replaces 'color'; cannot be combined with 'wallThickness'")
+                .array("uvs", SchemaBuilder.arrayDef(
+                        "Mesh mode only. Texture coordinates, one [u, v] per vertex, in cm on the texture "
+                                + "(e.g. distance along and across a roof slope). Requires 'texture'. "
+                                + "The image repeats every textureWidth x textureHeight cm")
+                        .items(point2D).minItems(3).build())
+                .nullableNumber("textureWidth", "Mesh mode only. Width in cm covered by one repeat of the texture "
+                        + "(default: catalog texture width, or 100 for image files)")
+                .nullableNumber("textureHeight", "Mesh mode only. Height in cm covered by one repeat of the texture "
+                        + "(default: catalog texture height, or 100 for image files)")
 
                 // Hemisphere
                 .numberWithDefault("cutAngle",
