@@ -1,6 +1,5 @@
 package com.sh3d.mcp.command.handler;
-import com.sh3d.mcp.command.CommandHandler;
-import com.sh3d.mcp.command.CommandDescriptor;
+import com.sh3d.mcp.command.SchemaValidatedHandler;
 
 import com.eteks.sweethome3d.model.DimensionLine;
 import com.eteks.sweethome3d.model.Home;
@@ -30,13 +29,13 @@ import java.util.Map;
  * polylines) by their IDs. Uses {@link Home#duplicate(List)} for deep copying with new IDs
  * and preserved wall connections. All duplicated objects are shifted by (offsetX, offsetY).
  */
-public class DuplicateObjectsHandler implements CommandHandler, CommandDescriptor {
+public class DuplicateObjectsHandler extends SchemaValidatedHandler {
 
     private static final int MAX_IDS = 50;
     private static final float DEFAULT_OFFSET = 20f;
 
     @Override
-    public Response execute(Request request, HomeAccessor accessor) {
+    protected Response executeValidated(Request request, HomeAccessor accessor) {
         String finiteError = ValidationUtil.validateFiniteInputs(request.getParams(),
                 "offsetX", "offsetY");
         if (finiteError != null) {

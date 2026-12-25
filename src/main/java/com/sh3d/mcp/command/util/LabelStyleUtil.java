@@ -4,18 +4,22 @@ import com.eteks.sweethome3d.model.Label;
 import com.eteks.sweethome3d.model.TextStyle;
 import com.eteks.sweethome3d.model.UserPreferences;
 
-/** Shared default text style for labels, including those displayed in 3D. */
+/** Общий стиль подписи по умолчанию, в том числе для отображения в 3D. */
 public final class LabelStyleUtil {
 
-    /** Default label font size in Sweet Home 3D (UserPreferences.DEFAULT_TEXT_STYLE). */
+    /** Размер шрифта подписи по умолчанию в Sweet Home 3D (UserPreferences.DEFAULT_TEXT_STYLE). */
     private static final float DEFAULT_FONT_SIZE = 18f;
 
     private LabelStyleUtil() {
     }
 
-    /** The style Sweet Home 3D draws a label with when the label has none of its own. */
+    /** Стиль и шрифт из настроек для подписи без собственного стиля. */
     public static TextStyle defaultStyle(UserPreferences preferences) {
         TextStyle style = preferences != null ? preferences.getDefaultTextStyle(Label.class) : null;
-        return style != null ? style : new TextStyle(DEFAULT_FONT_SIZE);
+        if (style == null) {
+            style = new TextStyle(DEFAULT_FONT_SIZE);
+        }
+        String fontName = preferences != null ? preferences.getDefaultFontName() : null;
+        return fontName != null ? style.deriveStyle(fontName) : style;
     }
 }

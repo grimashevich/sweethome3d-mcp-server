@@ -105,6 +105,9 @@ public class SaveHomeHandler implements CommandHandler, CommandDescriptor {
         } catch (SafeHomeReader.UnsafeHomeFileException e) {
             LOG.log(Level.WARNING, "Save refused", e);
             return Response.error("Save failed: generated Home.xml is invalid: " + e.getMessage());
+        } catch (NotEnoughSpaceRecorderException e) {
+            LOG.log(Level.WARNING, "Save failed", e);
+            return Response.error("Save failed: Not enough disk space to save file " + normalizedPath);
         } catch (RecorderException e) {
             LOG.log(Level.WARNING, "Save failed", e);
             return Response.error("Save failed: " + e.getMessage());

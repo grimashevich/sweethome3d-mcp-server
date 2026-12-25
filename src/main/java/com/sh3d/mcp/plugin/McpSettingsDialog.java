@@ -23,6 +23,8 @@ import java.net.URI;
 import java.net.URL;
 import java.nio.file.Path;
 import java.text.MessageFormat;
+import java.util.Collections;
+import java.util.List;
 import java.util.Properties;
 import java.util.ResourceBundle;
 import java.util.logging.Level;
@@ -55,14 +57,32 @@ public class McpSettingsDialog extends JDialog {
     private JButton rotateTokenButton;
     private JCheckBox requireTokenCheckBox;
     private JLabel tokenLabel;
+    private JLabel tokenWarningLabel;
 
     public McpSettingsDialog(Frame owner, HttpMcpServer httpServer, ResourceBundle bundle) {
+        this(owner, httpServer, bundle, Collections.emptyList());
+    }
+
+    public McpSettingsDialog(Frame owner, HttpMcpServer httpServer, ResourceBundle bundle,
+                             List<String> configWarnings) {
         super(owner, bundle.getString("dialog.title"), false);
         this.httpServer = httpServer;
         this.bundle = bundle;
         this.pluginVersion = readPluginVersion();
 
         initComponents();
+        if (!configWarnings.isEmpty()) {
+            // Переносим длинные сообщения, экранируя данные конфигурации для HTML-метки.
+            StringBuilder text = new StringBuilder("<html><body style='width: 420px'>");
+            text.append(escapeHtml(bundle.getString("dialog.token.configWarning")));
+            for (String warning : configWarnings) {
+                text.append("<br>").append(escapeHtml(warning));
+            }
+            text.append("</body></html>");
+            tokenWarningLabel = new JLabel(text.toString());
+            tokenWarningLabel.setName("tokenWarningLabel");
+            tokenWarningLabel.setForeground(Color.RED);
+        }
         layoutComponents();
         updateState(httpServer.getState());
 
@@ -80,6 +100,10 @@ public class McpSettingsDialog extends JDialog {
         pack();
         setMinimumSize(getPreferredSize());
         setLocationRelativeTo(owner);
+    }
+
+    private static String escapeHtml(String text) {
+        return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
     }
 
     private void initComponents() {
@@ -168,8 +192,16 @@ public class McpSettingsDialog extends JDialog {
         gbc.gridwidth = 3;
         serverPanel.add(requireTokenCheckBox, gbc);
 
-        // Token row
+        // Предупреждение рядом с настройкой режима токена.
         gbc.gridx = 0; gbc.gridy = 4; gbc.gridwidth = 1;
+        if (tokenWarningLabel != null) {
+            gbc.gridwidth = 3;
+            gbc.fill = GridBagConstraints.HORIZONTAL;
+            serverPanel.add(tokenWarningLabel, gbc);
+        }
+
+        // Token row
+        gbc.gridx = 0; gbc.gridy = 5; gbc.gridwidth = 1; gbc.fill = GridBagConstraints.NONE;
         serverPanel.add(tokenLabel, gbc);
         gbc.gridx = 1;
         serverPanel.add(tokenField, gbc);
@@ -461,6 +493,9 @@ public class McpSettingsDialog extends JDialog {
         try {
             httpServer.setRequireToken(requireTokenCheckBox.isSelected());
             PluginConfig.saveRequireToken(httpServer.isRequireToken());
+            if (tokenWarningLabel != null) {
+                tokenWarningLabel.setVisible(false);
+            }
         } catch (IOException ex) {
             try {
                 httpServer.setRequireToken(previous);

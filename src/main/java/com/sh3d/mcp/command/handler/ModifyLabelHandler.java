@@ -1,8 +1,7 @@
 package com.sh3d.mcp.command.handler;
 
 import java.util.Locale;
-import com.sh3d.mcp.command.CommandHandler;
-import com.sh3d.mcp.command.CommandDescriptor;
+import com.sh3d.mcp.command.SchemaValidatedHandler;
 import com.sh3d.mcp.command.util.ColorParser;
 import com.sh3d.mcp.command.util.LabelStyleUtil;
 
@@ -29,9 +28,10 @@ import java.util.Map;
  *
  * Метка без собственного стиля рисуется стилем по умолчанию из настроек SH3D; при изменении
  * fontSize/bold/italic/alignment такой метке стиль строится от него, чтобы не заданные поля
- * сохранили видимые значения.
+ * сохранили видимые значения. При создании стиля учитывается шрифт по умолчанию из настроек;
+ * собственный стиль подписи не перестраивается.
  */
-public class ModifyLabelHandler implements CommandHandler, CommandDescriptor {
+public class ModifyLabelHandler extends SchemaValidatedHandler {
 
     private static final List<String> MODIFIABLE_KEYS = Arrays.asList(
             "text", "x", "y", "angle", "color", "outlineColor",
@@ -41,7 +41,7 @@ public class ModifyLabelHandler implements CommandHandler, CommandDescriptor {
     private static final String[] NUMBER_KEYS = {"x", "y", "angle", "fontSize", "elevation"};
 
     @Override
-    public Response execute(Request request, HomeAccessor accessor) {
+    protected Response executeValidated(Request request, HomeAccessor accessor) {
         String id = request.getString("id");
         if (id == null) {
             return Response.error("Missing required parameter 'id'");
@@ -209,7 +209,7 @@ public class ModifyLabelHandler implements CommandHandler, CommandDescriptor {
                 + "Use get_state to find label IDs. "
                 + "Only provided properties are changed; omitted ones remain unchanged. "
                 + "fontSize, bold, italic and alignment can each be changed on their own; "
-                + "a label without its own text style starts from Sweet Home 3D's default label style. "
+                + "a label without its own text style starts from Sweet Home 3D's default label style and font. "
                 + "Works on labels of any level; the label stays on its level.";
     }
 

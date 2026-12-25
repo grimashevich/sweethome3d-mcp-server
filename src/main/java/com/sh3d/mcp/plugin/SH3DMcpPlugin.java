@@ -26,6 +26,8 @@ import com.sh3d.mcp.command.handler.CreateWallsHandler;
 import com.sh3d.mcp.command.handler.ExportPlanImageHandler;
 import com.sh3d.mcp.command.handler.ExportSvgHandler;
 import com.sh3d.mcp.command.handler.ExportToObjHandler;
+import com.sh3d.mcp.command.handler.ExportVideoHandler;
+import com.sh3d.mcp.command.handler.ExportVideoStatusHandler;
 import com.sh3d.mcp.command.handler.GenerateShapeHandler;
 import com.sh3d.mcp.command.handler.GetCamerasHandler;
 import com.sh3d.mcp.command.handler.ModifyDimensionLineHandler;
@@ -42,8 +44,6 @@ import com.sh3d.mcp.command.handler.ListLevelsHandler;
 import com.sh3d.mcp.command.handler.ListTexturesCatalogHandler;
 import com.sh3d.mcp.command.handler.PlaceDoorOrWindowHandler;
 import com.sh3d.mcp.command.handler.PlaceFurnitureHandler;
-import com.sh3d.mcp.command.handler.ExportVideoHandler;
-import com.sh3d.mcp.command.handler.ExportVideoStatusHandler;
 import com.sh3d.mcp.command.handler.RenderPhotoHandler;
 import com.sh3d.mcp.command.handler.RestoreCheckpointHandler;
 import com.sh3d.mcp.command.handler.LoadHomeHandler;
@@ -55,14 +55,26 @@ import com.sh3d.mcp.command.handler.StoreCameraHandler;
 import com.sh3d.mcp.command.handler.UngroupFurnitureHandler;
 import com.sh3d.mcp.config.PluginConfig;
 import com.sh3d.mcp.http.HttpMcpServer;
+import com.sh3d.mcp.http.LogEscaper;
 import com.eteks.sweethome3d.viewcontroller.ExportableView;
 import com.eteks.sweethome3d.viewcontroller.PlanView;
 
+import javax.swing.JOptionPane;
+import javax.swing.SwingUtilities;
+import java.awt.GraphicsEnvironment;
 import java.io.IOException;
-import java.util.LinkedHashSet;
 import java.nio.file.Path;
+import java.text.MessageFormat;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.ResourceBundle;
+import java.util.function.Consumer;
 import java.util.logging.FileHandler;
 import java.util.logging.Level;
+import java.util.logging.LogRecord;
 import java.util.logging.Logger;
 import java.util.logging.SimpleFormatter;
 
@@ -88,6 +100,14 @@ public class SH3DMcpPlugin extends Plugin {
     /** Shared MCP server — created by the first Plugin instance, stopped by the last. */
     private static HttpMcpServer sharedServer;
 
+    /** Конфигурация, с которой создан общий сервер, сохраняется для меню всех окон. */
+    private static PluginConfig sharedConfig;
+
+    /** Не сбрасывается при закрытии последнего окна: уведомляем один раз за процесс. */
+    private static boolean startupWarningScheduled;
+
+    static Consumer<List<String>> startupWarningNotifier = SH3DMcpPlugin::showStartupWarning;
+
     /** Tracks all active Plugin instances in insertion order (most recent = last). */
     private static final LinkedHashSet<SH3DMcpPlugin> activeInstances = new LinkedHashSet<>();
 
@@ -101,8 +121,10 @@ public class SH3DMcpPlugin extends Plugin {
 
     @Override
     public PluginAction[] getActions() {
-        config = PluginConfig.load();
+        // Сохраняем диагностику загрузки, пока файловый журнал ещё не подключён.
+        config = PluginConfig.load(warning -> { });
         setupFileLogging(config);
+        config.getWarnings().forEach(LOG::warning);
 
         accessor = new HomeAccessor(
                 getHome(),
@@ -116,6 +138,13 @@ public class SH3DMcpPlugin extends Plugin {
             activeInstances.add(this);
             if (sharedServer == null) {
                 sharedServer = new HttpMcpServer(config, registry, accessor);
+                sharedConfig = config;
+                if (!startupWarningScheduled && !config.getWarnings().isEmpty()
+                        && !GraphicsEnvironment.isHeadless()) {
+                    startupWarningScheduled = true;
+                    List<String> warnings = config.getWarnings();
+                    SwingUtilities.invokeLater(() -> startupWarningNotifier.accept(warnings));
+                }
                 LOG.info("SH3D MCP Plugin initialized — first Home (port: " + config.getPort() + ")");
                 if (config.isAutoStart()) {
                     sharedServer.start();
@@ -125,11 +154,22 @@ public class SH3DMcpPlugin extends Plugin {
                 LOG.info("SH3D MCP Plugin initialized — additional Home, context switched");
             }
             httpServer = sharedServer;
+            config = sharedConfig;
         }
 
         return new PluginAction[]{
-                new McpSettingsAction(this, httpServer)
+                new McpSettingsAction(this, httpServer, config.getWarnings())
         };
+    }
+
+    private static void showStartupWarning(List<String> warnings) {
+        if (GraphicsEnvironment.isHeadless()) {
+            return;
+        }
+        ResourceBundle bundle = ResourceBundle.getBundle("com.sh3d.mcp.plugin.McpPlugin", Locale.getDefault());
+        JOptionPane.showMessageDialog(null,
+                MessageFormat.format(bundle.getString("dialog.token.configWarning.message"), String.join("\n", warnings)),
+                bundle.getString("dialog.token.configWarning.title"), JOptionPane.WARNING_MESSAGE);
     }
 
     @Override
@@ -144,6 +184,7 @@ public class SH3DMcpPlugin extends Plugin {
                 }
                 EXPORT_VIDEO.cancelActiveJob();
                 sharedServer = null;
+                sharedConfig = null;
             } else {
                 // The closed Home was the current context — switch to the most recent remaining
                 SH3DMcpPlugin remaining = null;
@@ -171,7 +212,7 @@ public class SH3DMcpPlugin extends Plugin {
         }
         try {
             FileHandler fh = new FileHandler(logPath.toString(), 1_048_576, 2, true);
-            fh.setFormatter(new SimpleFormatter());
+            fh.setFormatter(new SingleLineFormatter());
 
             Logger rootLogger = Logger.getLogger("com.sh3d.mcp");
             rootLogger.addHandler(fh);
@@ -192,6 +233,70 @@ public class SH3DMcpPlugin extends Plugin {
                     + " | log=" + logPath);
         } catch (IOException e) {
             LOG.log(Level.WARNING, "Failed to setup file logging at " + logPath, e);
+        }
+    }
+
+    /** Сохраняет формат SimpleFormatter, экранируя сообщения и заголовки исключений. */
+    private static final class SingleLineFormatter extends SimpleFormatter {
+
+        @Override
+        public String formatMessage(LogRecord record) {
+            // Экранируем после подстановки параметров и локализации сообщения.
+            return LogEscaper.escapeControls(super.formatMessage(record));
+        }
+
+        @Override
+        public String format(LogRecord record) {
+            if (record.getThrown() == null) {
+                return super.format(record);
+            }
+            // Исходная запись и исключение могут одновременно обрабатываться другими Handler.
+            LogRecord safeRecord = new LogRecord(record.getLevel(), record.getMessage());
+            safeRecord.setLoggerName(record.getLoggerName());
+            safeRecord.setMillis(record.getMillis());
+            safeRecord.setSequenceNumber(record.getSequenceNumber());
+            safeRecord.setThreadID(record.getThreadID());
+            safeRecord.setSourceClassName(record.getSourceClassName());
+            safeRecord.setSourceMethodName(record.getSourceMethodName());
+            safeRecord.setResourceBundle(record.getResourceBundle());
+            safeRecord.setResourceBundleName(record.getResourceBundleName());
+            safeRecord.setParameters(record.getParameters());
+            safeRecord.setThrown(escapeThrowable(record.getThrown(), new IdentityHashMap<>()));
+            return super.format(safeRecord);
+        }
+
+        private static Throwable escapeThrowable(Throwable original, Map<Throwable, Throwable> copies) {
+            Throwable existing = copies.get(original);
+            if (existing != null) {
+                return existing;
+            }
+            Throwable copy = new EscapedThrowable(original);
+            // Сохраняем общие ссылки и циклы: штатная печать стека сама отмечает повторные исключения.
+            copies.put(original, copy);
+            if (original.getCause() != null) {
+                copy.initCause(escapeThrowable(original.getCause(), copies));
+            }
+            for (Throwable suppressed : original.getSuppressed()) {
+                copy.addSuppressed(escapeThrowable(suppressed, copies));
+            }
+            return copy;
+        }
+    }
+
+    /** Копия для штатной печати стека: меняется только заголовок, кадры остаются исходными. */
+    private static final class EscapedThrowable extends Throwable {
+        private static final long serialVersionUID = 1L;
+
+        private final String header;
+
+        private EscapedThrowable(Throwable original) {
+            header = LogEscaper.escapeControls(original.toString());
+            setStackTrace(original.getStackTrace());
+        }
+
+        @Override
+        public String toString() {
+            return header;
         }
     }
 

@@ -42,7 +42,7 @@ The `SweetHome3D.jar` dependency is not included in the repository (46 MB). Run 
 scripts\setup-dev.bat
 ```
 
-The script first looks for an existing Sweet Home 3D installation on your machine. If not found, it downloads the JAR from SourceForge automatically. It also puts `lib/jmf.jar` (Java Media Framework, which writes `export_video` movies) next to it, extracted from the SourceForge JAR or copied from the installation. It is excluded from git too: Sweet Home 3D ships it, and the plugin uses that copy at runtime.
+The script first looks for an existing Sweet Home 3D installation on your machine. If not found, it downloads the JAR from SourceForge automatically. It also puts `lib/jmf.jar` (Java Media Framework, used by `export_video` to write `.mov` files) next to it, extracted from the SourceForge JAR or copied from the installation. It is excluded from git too: Sweet Home 3D ships it, and the plugin uses that copy at runtime.
 
 ### 3. Build
 
@@ -50,7 +50,7 @@ The script first looks for an existing Sweet Home 3D installation on your machin
 ./mvnw clean package
 ```
 
-The plugin artifact is created at `target/sh3d-mcp-plugin-1.2.0.sh3p`.
+The plugin artifact is created at `target/sh3d-mcp-plugin-1.3.0.sh3p`.
 
 ### 4. Run tests
 
@@ -62,13 +62,13 @@ The plugin artifact is created at `target/sh3d-mcp-plugin-1.2.0.sh3p`.
 
 ```bash
 # Linux
-cp target/sh3d-mcp-plugin-1.2.0.sh3p ~/.eteks/sweethome3d/plugins/
+cp target/sh3d-mcp-plugin-1.3.0.sh3p ~/.eteks/sweethome3d/plugins/
 
 # macOS
-cp target/sh3d-mcp-plugin-1.2.0.sh3p "$HOME/Library/Application Support/eTeks/Sweet Home 3D/plugins/"
+cp target/sh3d-mcp-plugin-1.3.0.sh3p "$HOME/Library/Application Support/eTeks/Sweet Home 3D/plugins/"
 
 # Windows (Git Bash)
-cp target/sh3d-mcp-plugin-1.2.0.sh3p "$APPDATA/eTeks/Sweet Home 3D/plugins/"
+cp target/sh3d-mcp-plugin-1.3.0.sh3p "$APPDATA/eTeks/Sweet Home 3D/plugins/"
 ```
 
 Restart Sweet Home 3D. The plugin activates automatically and starts the MCP server on port 9877.
@@ -89,7 +89,7 @@ The plugin is installed into a throw-away home directory and the MCP port is pic
 your own Sweet Home 3D settings are not touched and an instance you have open keeps running undisturbed.
 
 A plain `./mvnw verify` runs unit tests and the coverage check, without starting the application.
-It still needs `lib/SweetHome3D.jar` to compile and test, and on Linux some Java3D tests need a display:
+It still needs `lib/SweetHome3D.jar` and `lib/jmf.jar` to compile and test, and on Linux some Java3D tests need a display:
 
 ```bash
 xvfb-run --auto-servernum ./mvnw verify --no-transfer-progress
@@ -99,7 +99,7 @@ xvfb-run --auto-servernum ./mvnw verify --no-transfer-progress
 
 - Linux with `bash` and `curl`
 - JDK 11 or later for Maven and tests; Sweet Home 3D may use a separate Java 8 runtime via `SH3D_E2E_JAVA`
-- `lib/SweetHome3D.jar` (see [Get SweetHome3D.jar](#2-get-sweethome3djar))
+- `lib/SweetHome3D.jar` and `lib/jmf.jar` (see [Get SweetHome3D.jar](#2-get-sweethome3djar))
 - Xvfb — on Debian/Ubuntu: `sudo apt-get install xvfb`
 
 ### Options

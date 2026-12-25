@@ -452,7 +452,7 @@ class McpRequestHandlerTest {
     }
 
     @Test
-    void testMaxRequestBodySizeIs10MB() {
+    void testMaxRequestBodySizeIs5MB() {
         assertEquals(5 * 1024 * 1024, McpRequestHandler.MAX_REQUEST_BODY_SIZE);
     }
 

@@ -1,6 +1,5 @@
 package com.sh3d.mcp.command.handler;
-import com.sh3d.mcp.command.CommandHandler;
-import com.sh3d.mcp.command.CommandDescriptor;
+import com.sh3d.mcp.command.SchemaValidatedHandler;
 
 import com.eteks.sweethome3d.model.DimensionLine;
 import com.eteks.sweethome3d.model.Home;
@@ -25,14 +24,14 @@ import java.util.Map;
  * Смещение (offset) отсчитывается перпендикулярно направлению от start к end:
  * положительное значение сдвигает линию вправо при движении от start к end.
  */
-public class ModifyDimensionLineHandler implements CommandHandler, CommandDescriptor {
+public class ModifyDimensionLineHandler extends SchemaValidatedHandler {
 
     private static final List<String> MODIFIABLE_KEYS = Arrays.asList(
             "xStart", "yStart", "xEnd", "yEnd", "offset"
     );
 
     @Override
-    public Response execute(Request request, HomeAccessor accessor) {
+    protected Response executeValidated(Request request, HomeAccessor accessor) {
         String id = request.getString("id");
         if (id == null) {
             return Response.error("Missing required parameter 'id'");

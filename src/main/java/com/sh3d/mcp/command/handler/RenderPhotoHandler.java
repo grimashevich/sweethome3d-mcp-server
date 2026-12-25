@@ -1,8 +1,7 @@
 package com.sh3d.mcp.command.handler;
 
 import java.util.Locale;
-import com.sh3d.mcp.command.CommandHandler;
-import com.sh3d.mcp.command.CommandDescriptor;
+import com.sh3d.mcp.command.SchemaValidatedHandler;
 import com.sh3d.mcp.command.util.OverheadCameraComputer;
 import com.sh3d.mcp.command.util.SceneBounds;
 import com.sh3d.mcp.command.util.SceneBoundsCalculator;
@@ -77,7 +76,7 @@ import java.util.logging.Logger;
  *   fov        — угол обзора в градусах (default 63)
  * </pre>
  */
-public class RenderPhotoHandler implements CommandHandler, CommandDescriptor {
+public class RenderPhotoHandler extends SchemaValidatedHandler {
 
     private static final Logger LOG = Logger.getLogger(RenderPhotoHandler.class.getName());
 
@@ -117,7 +116,7 @@ public class RenderPhotoHandler implements CommandHandler, CommandDescriptor {
     };
 
     @Override
-    public Response execute(Request request, HomeAccessor accessor) {
+    protected Response executeValidated(Request request, HomeAccessor accessor) {
         String finiteError = ValidationUtil.validateFiniteInputs(request.getParams(),
                 "width", "height", "x", "y", "z", "yaw", "pitch", "fov", "angles");
         if (finiteError != null) {

@@ -34,7 +34,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <ul>
  *   <li>{@code sh3d.e2e.port} — порт MCP-сервера (обязательное);</li>
  *   <li>{@code sh3d.e2e.workDir} — каталог для файлов тестов (по умолчанию {@code target/e2e-work});</li>
- *   <li>{@code sh3d.e2e.tokenFile} — файл с токеном для {@code Authorization: Bearer} (необязательное).</li>
+ *   <li>{@code sh3d.e2e.tokenFile} — файл с токеном для {@code Authorization: Bearer} (необязательное);</li>
+ *   <li>{@code sh3d.e2e.appJavaVersion} — {@code java.specification.version} JVM, в которой идёт Sweet Home 3D
+ *       ({@code 1.8}, {@code 11}…; необязательное).</li>
  * </ul>
  * Ожидаемое поведение берётся из описаний и схем команд, README и CHANGELOG, а не из кода
  * обработчиков. Результат проверяется не только по ответу команды, но и по модели: сцена

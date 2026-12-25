@@ -1,6 +1,5 @@
 package com.sh3d.mcp.command.handler;
-import com.sh3d.mcp.command.CommandHandler;
-import com.sh3d.mcp.command.CommandDescriptor;
+import com.sh3d.mcp.command.SchemaValidatedHandler;
 import com.sh3d.mcp.command.util.ColorParser;
 
 import com.eteks.sweethome3d.model.Home;
@@ -23,10 +22,10 @@ import java.util.Map;
  * Обработчик команды "create_room_polygon".
  * Создаёт комнату (Room) по массиву точек полигона.
  */
-public class CreateRoomPolygonHandler implements CommandHandler, CommandDescriptor {
+public class CreateRoomPolygonHandler extends SchemaValidatedHandler {
 
     @Override
-    public Response execute(Request request, HomeAccessor accessor) {
+    protected Response executeValidated(Request request, HomeAccessor accessor) {
         Map<String, Object> params = request.getParams();
 
         // Parse points

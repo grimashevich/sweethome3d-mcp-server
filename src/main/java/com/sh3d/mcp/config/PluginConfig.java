@@ -1,20 +1,31 @@
 package com.sh3d.mcp.config;
 
+import com.sh3d.mcp.http.LogEscaper;
+
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Locale;
 import java.util.Properties;
+import java.util.function.Consumer;
+import java.util.logging.Logger;
 
 /**
  * Конфигурация плагина. Приоритет: System properties > файл > defaults.
  */
 public class PluginConfig {
 
-    public static final String PLUGIN_VERSION = "1.2.0";
+    private static final Logger LOG = Logger.getLogger(PluginConfig.class.getName());
+
+    public static final String PLUGIN_VERSION = "1.3.0";
 
     public static final int DEFAULT_PORT = 9877;
     public static final boolean DEFAULT_AUTO_START = true;
@@ -25,19 +36,43 @@ public class PluginConfig {
     private final boolean autoStart;
     private final String logLevel;
     private final boolean requireToken;
+    private final List<String> warnings;
 
-    private PluginConfig(int port, boolean autoStart, String logLevel, boolean requireToken) {
+    private PluginConfig(int port, boolean autoStart, String logLevel, boolean requireToken,
+                         List<String> warnings) {
         this.port = port;
         this.autoStart = autoStart;
         this.logLevel = logLevel;
         this.requireToken = requireToken;
+        this.warnings = Collections.unmodifiableList(new ArrayList<>(warnings));
     }
 
     /**
      * Загружает конфигурацию: System properties -> sh3d-mcp.properties -> defaults.
      */
     public static PluginConfig load() {
-        Properties fileProps = loadPropertiesFile();
+        return load(LOG::warning);
+    }
+
+    /** Позволяет отложить предупреждения до готовности файлового журнала плагина. */
+    public static PluginConfig load(Consumer<String> warningHandler) {
+        List<String> warnings = new ArrayList<>();
+        Properties fileProps = new Properties();
+        boolean unreadable = false;
+        Path configPath = resolveConfigPath();
+        // Только достоверное отсутствие и файла, и самой ссылки сохраняет обычные defaults без чтения.
+        if (configPath != null && !Files.notExists(configPath, LinkOption.NOFOLLOW_LINKS)) {
+            try (InputStream in = Files.newInputStream(configPath)) {
+                fileProps.load(in);
+            } catch (IOException | IllegalArgumentException e) {
+                // Не используем даже целые свойства, прочитанные до сбоя.
+                fileProps.clear();
+                unreadable = true;
+                warnings.add("Could not read configuration file '" + LogEscaper.escapeControls(configPath.toString())
+                        + "'; token authentication is required unless explicitly overridden by the "
+                        + REQUIRE_TOKEN_PROPERTY + " system property");
+            }
+        }
 
         int port = getInt("sh3d.mcp.port", fileProps, DEFAULT_PORT);
         if (port < 1 || port > 65535) {
@@ -47,8 +82,10 @@ public class PluginConfig {
         boolean autoStart = getBoolean("sh3d.mcp.autoStart", fileProps, DEFAULT_AUTO_START);
         String logLevel = getString("sh3d.mcp.logLevel", fileProps, DEFAULT_LOG_LEVEL);
 
-        boolean requireToken = getBoolean(REQUIRE_TOKEN_PROPERTY, fileProps, false);
-        return new PluginConfig(port, autoStart, logLevel, requireToken);
+        boolean requireToken = getRequireToken(fileProps, unreadable, warnings::add);
+        PluginConfig config = new PluginConfig(port, autoStart, logLevel, requireToken, warnings);
+        warnings.forEach(warningHandler);
+        return config;
     }
 
     public int getPort() {
@@ -63,7 +100,12 @@ public class PluginConfig {
         return logLevel;
     }
 
-    /** Whether /mcp requires the bearer token ({@code sh3d.mcp.requireToken}, default false) — contract S, T1. */
+    /** Неизменяемый снимок всех предупреждений этой загрузки конфигурации. */
+    public List<String> getWarnings() {
+        return warnings;
+    }
+
+    /** Требовать токен: по умолчанию выключено, при непрочитанном файле — включено. */
     public boolean isRequireToken() {
         return requireToken;
     }
@@ -76,9 +118,12 @@ public class PluginConfig {
         }
         Properties props = new Properties();
         if (Files.exists(configPath)) {
-            // Unlike load(), a failed read must not silently discard the other settings.
+            // В отличие от load(), ошибка чтения не позволяет отбросить остальные настройки.
             try (InputStream in = Files.newInputStream(configPath)) {
                 props.load(in);
+            } catch (IllegalArgumentException e) {
+                throw new IOException("Could not read configuration file '"
+                        + LogEscaper.escapeControls(configPath.toString()) + "'", e);
             }
         }
         props.setProperty(REQUIRE_TOKEN_PROPERTY, Boolean.toString(value));
@@ -101,19 +146,6 @@ public class PluginConfig {
      */
     public Path getTokenPath() {
         return resolveTokenPath();
-    }
-
-    private static Properties loadPropertiesFile() {
-        Properties props = new Properties();
-        Path configPath = resolveConfigPath();
-        if (configPath != null && Files.exists(configPath)) {
-            try (InputStream in = Files.newInputStream(configPath)) {
-                props.load(in);
-            } catch (IOException e) {
-                // Игнорируем — используем defaults
-            }
-        }
-        return props;
     }
 
     static Path resolveConfigPath() {
@@ -140,7 +172,7 @@ public class PluginConfig {
         if (home == null || home.isEmpty()) {
             return null;
         }
-        String osName = System.getProperty("os.name", "").toLowerCase();
+        String osName = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
         if (osName.startsWith("mac")) {
             return Paths.get(home, "Library", "Application Support",
                     "eTeks", "Sweet Home 3D", "plugins");
@@ -190,5 +222,23 @@ public class PluginConfig {
             return Boolean.parseBoolean(fileVal);
         }
         return defaultValue;
+    }
+
+    private static boolean getRequireToken(Properties fileProps, boolean defaultValue,
+                                           Consumer<String> warningHandler) {
+        String value = getString(REQUIRE_TOKEN_PROPERTY, fileProps, null);
+        if (value == null) {
+            return defaultValue;
+        }
+        String trimmed = value.trim();
+        if ("true".equalsIgnoreCase(trimmed)) {
+            return true;
+        }
+        if ("false".equalsIgnoreCase(trimmed)) {
+            return false;
+        }
+        warningHandler.accept("Invalid value for " + REQUIRE_TOKEN_PROPERTY + ": '" + LogEscaper.escape(value)
+                + "'; token authentication is required");
+        return true;
     }
 }

@@ -1,14 +1,14 @@
 package com.sh3d.mcp.command.handler;
 
 import java.util.Locale;
-import com.sh3d.mcp.command.CommandHandler;
-import com.sh3d.mcp.command.CommandDescriptor;
+import com.sh3d.mcp.command.SchemaValidatedHandler;
 import com.sh3d.mcp.command.util.ColorParser;
 import com.sh3d.mcp.command.util.LabelStyleUtil;
 
 import com.eteks.sweethome3d.model.Home;
 import com.eteks.sweethome3d.model.Label;
 import com.eteks.sweethome3d.model.TextStyle;
+import com.eteks.sweethome3d.model.UserPreferences;
 import com.sh3d.mcp.bridge.HomeAccessor;
 import com.sh3d.mcp.protocol.Request;
 import com.sh3d.mcp.command.util.ValidationUtil;
@@ -24,10 +24,10 @@ import com.sh3d.mcp.command.util.FormatUtil;
  * Обработчик команды "add_label".
  * Добавляет текстовую метку (аннотацию) на 2D-план.
  */
-public class AddLabelHandler implements CommandHandler, CommandDescriptor {
+public class AddLabelHandler extends SchemaValidatedHandler {
 
     @Override
-    public Response execute(Request request, HomeAccessor accessor) {
+    protected Response executeValidated(Request request, HomeAccessor accessor) {
         String finiteError = ValidationUtil.validateFiniteInputs(request.getParams(),
                 "x", "y", "angle", "fontSize", "elevation", "pitch");
         if (finiteError != null) {
@@ -80,14 +80,16 @@ public class AddLabelHandler implements CommandHandler, CommandDescriptor {
             // null pitch = horizontal (on plan) — leave as null
         }
 
-        // Optional: TextStyle (fontSize triggers creation)
-        TextStyle style = null;
+        // Явные свойства стиля проверяются до изменения сцены.
+        Float fontSize = null;
+        Boolean bold = null;
+        Boolean italic = null;
+        TextStyle.Alignment alignment = TextStyle.Alignment.CENTER;
         if (params.containsKey("fontSize")) {
-            float fontSize = request.getFloat("fontSize");
-            Boolean bold = request.getBoolean("bold");
-            Boolean italic = request.getBoolean("italic");
+            fontSize = request.getFloat("fontSize");
+            bold = request.getBoolean("bold");
+            italic = request.getBoolean("italic");
 
-            TextStyle.Alignment alignment = TextStyle.Alignment.CENTER;
             String alignStr = request.getString("alignment");
             if (alignStr != null) {
                 try {
@@ -97,15 +99,16 @@ public class AddLabelHandler implements CommandHandler, CommandDescriptor {
                             + "'. Expected LEFT, CENTER, or RIGHT");
                 }
             }
-
-            style = new TextStyle(null, fontSize, bold != null && bold, italic != null && italic, alignment);
         }
 
         final ColorParser.ColorResult finalColor = colorResult;
         final ColorParser.ColorResult finalOutlineColor = outlineColorResult;
         final Float finalPitch = pitch;
         final boolean setPitch = hasPitch;
-        final TextStyle finalStyle = style;
+        final Float finalFontSize = fontSize;
+        final Boolean finalBold = bold;
+        final Boolean finalItalic = italic;
+        final TextStyle.Alignment finalAlignment = alignment;
 
         Map<String, Object> data = accessor.runOnEDT(() -> {
             Home home = accessor.getHome();
@@ -132,11 +135,22 @@ public class AddLabelHandler implements CommandHandler, CommandDescriptor {
                 label.setPitch(finalPitch);
             }
 
-            if (finalStyle != null) {
-                label.setStyle(finalStyle);
-            } else if (finalPitch != null) {
-                // SH3D requires a text style as well as pitch to display the label in 3D.
-                label.setStyle(LabelStyleUtil.defaultStyle(accessor.getUserPreferences()));
+            UserPreferences preferences = accessor.getUserPreferences();
+            // Как в LabelController.createLabel: шрифт настроек сам по себе требует стиля.
+            if ((preferences != null && preferences.getDefaultFontName() != null)
+                    || finalFontSize != null || finalPitch != null) {
+                TextStyle style = LabelStyleUtil.defaultStyle(preferences);
+                if (finalFontSize != null) {
+                    style = style.deriveStyle(finalFontSize);
+                    if (finalBold != null) {
+                        style = style.deriveBoldStyle(finalBold);
+                    }
+                    if (finalItalic != null) {
+                        style = style.deriveItalicStyle(finalItalic);
+                    }
+                    style = style.deriveStyle(finalAlignment);
+                }
+                label.setStyle(style);
             }
 
             home.addLabel(label);
@@ -172,7 +186,8 @@ public class AddLabelHandler implements CommandHandler, CommandDescriptor {
                 .nullableString("outlineColor",
                         "Outline color as hex '#RRGGBB', or null for no outline")
                 .numberWithDefault("angle", "Rotation angle in degrees (clockwise)", 0)
-                .number("fontSize", "Font size in points (e.g. 18, 24, 36). If set, creates a TextStyle")
+                .number("fontSize", "Font size in points (e.g. 18, 24, 36); a TextStyle is created when fontSize "
+                        + "or a non-null pitch is set, or preferences specify a default font name")
                 .boolWithDefault("bold", "Bold text (requires fontSize)", false)
                 .boolWithDefault("italic", "Italic text (requires fontSize)", false)
                 .raw("alignment", alignProp)

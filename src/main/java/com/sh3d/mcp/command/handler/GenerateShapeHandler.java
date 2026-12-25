@@ -9,8 +9,7 @@
 package com.sh3d.mcp.command.handler;
 
 import com.sh3d.mcp.bridge.HomeAccessor;
-import com.sh3d.mcp.command.CommandDescriptor;
-import com.sh3d.mcp.command.CommandHandler;
+import com.sh3d.mcp.command.SchemaValidatedHandler;
 import com.sh3d.mcp.command.shape.*;
 import com.sh3d.mcp.command.shape.csg.CsgShapeGenerator;
 import com.sh3d.mcp.protocol.Request;
@@ -34,7 +33,7 @@ import java.util.Map;
  *
  * Delegates actual generation to {@link ExtrudeShapeGenerator} and {@link MeshShapeGenerator}.
  */
-public class GenerateShapeHandler implements CommandHandler, CommandDescriptor {
+public class GenerateShapeHandler extends SchemaValidatedHandler {
 
     private final Map<String, ShapeGenerator> generators;
 
@@ -57,7 +56,7 @@ public class GenerateShapeHandler implements CommandHandler, CommandDescriptor {
     }
 
     @Override
-    public Response execute(Request request, HomeAccessor accessor) {
+    protected Response executeValidated(Request request, HomeAccessor accessor) {
         String finiteError = validateNumbers(request.getParams());
         if (finiteError != null) {
             return Response.error(finiteError);
@@ -260,11 +259,28 @@ public class GenerateShapeHandler implements CommandHandler, CommandDescriptor {
                 .enumProp("operation",
                         "CSG mode only. Boolean operation: 'union' (combine), 'subtract' (A minus B), 'intersect' (overlap)",
                         "union", "subtract", "intersect")
-                .object("operandA", "CSG mode only. First operand shape definition: {mode, width, height, depth, radius, ...}. "
+                .raw("operandA", csgOperandSchema("CSG mode only. First operand shape definition: {mode, width, height, depth, radius, ...}. "
                         + "Supported modes: box, sphere, cylinder, hemisphere. "
-                        + "Use offsetX/offsetY/offsetZ to position relative to origin")
-                .object("operandB", "CSG mode only. Second operand shape definition (same format as operandA)")
+                        + "Use offsetX/offsetY/offsetZ to position relative to origin"))
+                .raw("operandB", csgOperandSchema("CSG mode only. Second operand shape definition (same format as operandA)"))
                 .build();
+    }
+
+    private static Map<String, Object> csgOperandSchema(String description) {
+        Map<String, Object> schema = SchemaBuilder.create()
+                .enumProp("mode", "Operand shape mode", "box", "sphere", "cylinder", "hemisphere")
+                .number("width", "Box width in cm")
+                .number("depth", "Box depth in cm")
+                .number("height", "Box/Cylinder height in cm")
+                .number("radius", "Sphere/Cylinder/Hemisphere radius in cm")
+                .number("offsetX", "Offset along the plan X axis in cm")
+                .number("offsetY", "Vertical offset in cm (in operand space the Y axis points up)")
+                .number("offsetZ", "Offset along the plan Y axis (depth) in cm")
+                .integer("divisions", "Number of segments for curved operand shapes")
+                .build();
+        schema.remove("required");
+        schema.put("description", description);
+        return schema;
     }
 
 }

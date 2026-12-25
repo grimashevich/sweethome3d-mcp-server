@@ -124,7 +124,8 @@ public class McpRequestHandler implements HttpHandler {
             return;
         }
 
-        LOG.fine("MCP request: method=" + method + " id=" + id);
+        LOG.fine("MCP request: method=" + LogEscaper.escape(method)
+                + " id=" + LogEscaper.escape(String.valueOf(id)));
 
         switch (method) {
             case "initialize":
@@ -165,7 +166,7 @@ public class McpRequestHandler implements HttpHandler {
         sendJson(exchange, 200, response);
 
         LOG.info("MCP session created: " + session.getSessionId()
-                + " (client version: " + clientVersion + ")");
+                + " (client version: " + LogEscaper.escape(clientVersion) + ")");
     }
 
     private void handleInitialized(HttpExchange exchange, Map<String, Object> request)
@@ -176,7 +177,7 @@ public class McpRequestHandler implements HttpHandler {
             session.setInitialized(true);
         }
         // Notification → 202 Accepted, no body
-        exchange.sendResponseHeaders(202, -1);
+        BodylessResponse.send(exchange, 202);
     }
 
     private void handleToolsList(HttpExchange exchange, Map<String, Object> request, Object id)
@@ -284,16 +285,16 @@ public class McpRequestHandler implements HttpHandler {
     private void handleGet(HttpExchange exchange) throws IOException {
         // SSE-поток для server→client уведомлений
         // В MVP не используется — сервер не инициирует запросы к клиенту
-        exchange.sendResponseHeaders(405, -1);
+        BodylessResponse.send(exchange, 405);
     }
 
     private void handleDelete(HttpExchange exchange) throws IOException {
         String sessionId = getSessionIdHeader(exchange);
         if (sessionId != null) {
             sessionManager.removeSession(sessionId);
-            LOG.info("MCP session removed: " + sessionId);
+            LOG.info("MCP session removed: " + LogEscaper.escape(sessionId));
         }
-        exchange.sendResponseHeaders(200, -1);
+        BodylessResponse.send(exchange, 200);
     }
 
     // === Утилиты ===
@@ -388,8 +389,12 @@ public class McpRequestHandler implements HttpHandler {
     }
 
     private void sendJson(HttpExchange exchange, int statusCode, String json) throws IOException {
-        byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
         exchange.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
+        if ("HEAD".equals(exchange.getRequestMethod())) {
+            BodylessResponse.send(exchange, statusCode);
+            return;
+        }
+        byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
         exchange.sendResponseHeaders(statusCode, bytes.length);
         try (OutputStream os = exchange.getResponseBody()) {
             os.write(bytes);

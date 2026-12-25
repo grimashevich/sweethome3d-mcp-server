@@ -1,6 +1,5 @@
 package com.sh3d.mcp.command.handler;
-import com.sh3d.mcp.command.CommandHandler;
-import com.sh3d.mcp.command.CommandDescriptor;
+import com.sh3d.mcp.command.SchemaValidatedHandler;
 
 import com.eteks.sweethome3d.model.Home;
 import com.eteks.sweethome3d.model.Level;
@@ -23,10 +22,10 @@ import com.sh3d.mcp.command.util.FormatUtil;
  * Обработчик команды "add_level".
  * Создаёт новый уровень (этаж) и делает его активным.
  */
-public class AddLevelHandler implements CommandHandler, CommandDescriptor {
+public class AddLevelHandler extends SchemaValidatedHandler {
 
     @Override
-    public Response execute(Request request, HomeAccessor accessor) {
+    protected Response executeValidated(Request request, HomeAccessor accessor) {
         String finiteError = ValidationUtil.validateFiniteInputs(request.getParams(),
                 "elevation", "height", "floorThickness");
         if (finiteError != null) {
@@ -69,14 +68,16 @@ public class AddLevelHandler implements CommandHandler, CommandDescriptor {
                                 ? new Level(preferences.getLocalizedString(PlanController.class, "levelName", 0),
                                         0, preferences.getNewFloorThickness(), preferences.getNewWallHeight())
                                 : new Level("Level 0", 0, 12f, home.getWallHeight());
-                        home.addLevel(lower);
                     }
+                    home.addLevel(lower);
                     for (Consumer<Level> assignment : existing) {
                         assignment.accept(lower);
                     }
                 }
             }
-            home.addLevel(level);
+            if (!home.getLevels().contains(level)) {
+                home.addLevel(level);
+            }
             home.setSelectedLevel(level);
 
             Map<String, Object> result = FormatUtil.buildLevelInfo(level.getId(), level);

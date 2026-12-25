@@ -151,6 +151,47 @@ class ModifyFurnitureAllOrNothingTest {
         assertRejectedAndUnchanged(group, "resiz", "x", 500.0, "width", 200.0);
     }
 
+    // ==================== Створки у изделия без створок ====================
+
+    /**
+     * Створки бывают только у дверей и окон (описание {@code sashes}/{@code sashPreset}: «Doors/windows only»);
+     * запрос створок у изделия без них отклоняется целиком — {@code x} из того же запроса не применяется.
+     */
+    static Stream<Arguments> sashRequests() {
+        Map<String, Object> leaf = new LinkedHashMap<>();
+        leaf.put("xAxis", 0.0);
+        leaf.put("width", 1.0);
+        leaf.put("startAngle", 0.0);
+        leaf.put("endAngle", -90.0);
+        return Stream.of(
+                Arguments.of("sashes", Arrays.asList(leaf)),
+                Arguments.of("sashes", Arrays.asList()),
+                Arguments.of("sashPreset", "single_left"));
+    }
+
+    @ParameterizedTest(name = "{0} = {1}")
+    @MethodSource("sashRequests")
+    void sashesOnAPieceWithoutSashesLeaveXUnapplied(String key, Object value) {
+        assertRejectedAndUnchanged(table, "doors and windows", "x", 123.0, key, value);
+    }
+
+    @ParameterizedTest(name = "{0} = {1}")
+    @MethodSource("sashRequests")
+    void sashesFirstInTheRequestOnAPieceWithoutSashesLeaveXUnapplied(String key, Object value) {
+        assertRejectedAndUnchanged(table, "doors and windows", key, value, "x", 123.0, "name", "Renamed");
+    }
+
+    @ParameterizedTest(name = "{0} = {1}")
+    @MethodSource("sashRequests")
+    void sashesOnAGroupLeaveItUnchanged(String key, Object value) {
+        HomePieceOfFurniture member = new HomePieceOfFurniture(
+                new CatalogPieceOfFurniture("Member", null, null, 30f, 30f, 30f, true, false));
+        HomeFurnitureGroup group = new HomeFurnitureGroup(Arrays.asList(member), "Group");
+        home.addPieceOfFurniture(group);
+
+        assertRejectedAndUnchanged(group, "doors and windows", "x", 500.0, key, value);
+    }
+
     // ==================== То, что верно и сейчас ====================
 
     @Test

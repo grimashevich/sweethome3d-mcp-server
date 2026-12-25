@@ -13,11 +13,13 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+// Одноаргументный generateMcpJson(int) удаляется (режим токена задаётся только явно): вызовы переписаны на
+// явный режим с прежним смыслом — токен включён.
 class ClaudeDesktopConfiguratorTest {
 
     @Test
     void testGenerateMcpJsonDefaultPort() {
-        String json = ClaudeDesktopConfigurator.generateMcpJson(9877);
+        String json = ClaudeDesktopConfigurator.generateMcpJson(9877, true);
         assertTrue(json.contains("\"command\": \"npx\""));
         assertTrue(json.contains("\"" + ClaudeDesktopConfigurator.MCP_REMOTE_PACKAGE + "\""));
         assertTrue(json.contains("http://127.0.0.1:9877/mcp"));
@@ -27,7 +29,7 @@ class ClaudeDesktopConfiguratorTest {
 
     @Test
     void testGenerateMcpJsonCustomPort() {
-        String json = ClaudeDesktopConfigurator.generateMcpJson(8080);
+        String json = ClaudeDesktopConfigurator.generateMcpJson(8080, true);
         assertTrue(json.contains("http://127.0.0.1:8080/mcp"));
     }
 
@@ -38,7 +40,7 @@ class ClaudeDesktopConfiguratorTest {
 
     @Test
     void testGenerateMcpJsonPassesTokenViaHeaderFileOnly() {
-        String json = ClaudeDesktopConfigurator.generateMcpJson(9877);
+        String json = ClaudeDesktopConfigurator.generateMcpJson(9877, true);
         assertTrue(json.contains("\"--header-file\""));
         assertTrue(json.contains("sh3d-mcp.token.headers"));
         assertFalse(json.contains("Bearer"), "token must never be inlined into the client config");
@@ -46,7 +48,7 @@ class ClaudeDesktopConfiguratorTest {
 
     @Test
     void testGenerateMcpJsonIsParseable() {
-        String json = ClaudeDesktopConfigurator.generateMcpJson(9877);
+        String json = ClaudeDesktopConfigurator.generateMcpJson(9877, true);
         @SuppressWarnings("unchecked")
         Map<String, Object> parsed = (Map<String, Object>) JsonUtil.parse(json);
         assertNotNull(parsed.get("mcpServers"));
@@ -67,7 +69,7 @@ class ClaudeDesktopConfiguratorTest {
         // Используем reflection-free подход: вызываем configure с подставленным путём
         // через helper метод, чтобы не менять production code
         // Вместо этого тестируем generateMcpJson + ручную запись
-        String json = ClaudeDesktopConfigurator.generateMcpJson(9877);
+        String json = ClaudeDesktopConfigurator.generateMcpJson(9877, true);
         Files.write(configFile, json.getBytes(StandardCharsets.UTF_8));
 
         assertTrue(Files.exists(configFile));
@@ -138,7 +140,7 @@ class ClaudeDesktopConfiguratorTest {
 
     @Test
     void testGenerateMcpJsonFormat() {
-        String json = ClaudeDesktopConfigurator.generateMcpJson(9877);
+        String json = ClaudeDesktopConfigurator.generateMcpJson(9877, true);
         // Должен быть pretty-printed с переносами
         assertTrue(json.contains("\n"));
         assertTrue(json.contains("  "));

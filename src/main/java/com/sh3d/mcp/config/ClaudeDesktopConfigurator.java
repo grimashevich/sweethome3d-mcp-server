@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -25,8 +26,8 @@ public class ClaudeDesktopConfigurator {
     private static final String CONFIG_FILENAME = "claude_desktop_config.json";
 
     /**
-     * Immutable result of a {@link #configure(int)} operation.
-     * Contains the config file path, optional backup path, and a human-readable message.
+     * Неизменяемый результат {@link #configure(int, boolean)}.
+     * Содержит пути конфигурации и резервной копии, а также сообщение для пользователя.
      */
     public static class ConfigureResult {
         private final Path configPath;
@@ -69,11 +70,6 @@ public class ClaudeDesktopConfigurator {
         return JsonUtil.serializePretty(root);
     }
 
-    /** Compatibility overload for clients that already use bearer-token authentication. */
-    public static String generateMcpJson(int port) {
-        return generateMcpJson(port, true);
-    }
-
     /**
      * mcp-remote is pinned: an unpinned {@code npx -y} would fetch whatever is latest on npm at
      * every Claude Desktop start. The bearer token is passed via {@code --header-file} so it never
@@ -102,11 +98,6 @@ public class ClaudeDesktopConfigurator {
      * Мержит MCP-конфиг в claude_desktop_config.json.
      * Создаёт .bak бэкап перед модификацией.
      */
-    public static ConfigureResult configure(int port) throws IOException {
-        return configure(port, true);
-    }
-
-    /** Merges the entry for the given port and token mode, keeping the backup and foreign entries. */
     @SuppressWarnings("unchecked")
     public static ConfigureResult configure(int port, boolean requireToken) throws IOException {
         Path configPath = resolveConfigPath();
@@ -171,7 +162,7 @@ public class ClaudeDesktopConfigurator {
      * Кросс-платформенный путь к claude_desktop_config.json.
      */
     public static Path resolveConfigPath() {
-        String osName = System.getProperty("os.name", "").toLowerCase();
+        String osName = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
         String home = System.getProperty("user.home");
 
         if (osName.contains("win")) {

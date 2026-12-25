@@ -1,7 +1,7 @@
 package com.sh3d.mcp.command.handler;
-import com.sh3d.mcp.command.CommandHandler;
-import com.sh3d.mcp.command.CommandDescriptor;
+import com.sh3d.mcp.command.SchemaValidatedHandler;
 import com.sh3d.mcp.command.util.ValidationUtil;
+import com.sh3d.mcp.command.util.InputLimits;
 import com.sh3d.mcp.command.util.ColorParser;
 import com.sh3d.mcp.command.util.FormatUtil;
 
@@ -26,7 +26,7 @@ import java.util.Map;
  * - Left side — сторона слева при движении от start к end
  * - Right side — сторона справа при движении от start к end
  */
-public class ModifyWallHandler implements CommandHandler, CommandDescriptor {
+public class ModifyWallHandler extends SchemaValidatedHandler {
 
     private static final List<String> MODIFIABLE_KEYS = Arrays.asList(
             "xStart", "yStart", "xEnd", "yEnd",
@@ -36,11 +36,17 @@ public class ModifyWallHandler implements CommandHandler, CommandDescriptor {
     );
 
     @Override
-    public Response execute(Request request, HomeAccessor accessor) {
+    protected Response executeValidated(Request request, HomeAccessor accessor) {
         String finiteError = ValidationUtil.validateFiniteInputs(request.getParams(),
                 "xStart", "yStart", "xEnd", "yEnd", "height", "heightAtEnd", "thickness", "arcExtent", "shininess", "leftSideShininess", "rightSideShininess");
         if (finiteError != null) {
             return Response.error(finiteError);
+        }
+
+        // Дугу проверяем до EDT и до изменения любых других свойств стены.
+        String arcError = InputLimits.validateAbsoluteLimit(request.peekParam("arcExtent"), "arcExtent", 270);
+        if (arcError != null) {
+            return Response.error(arcError);
         }
 
         String id = request.getString("id");
@@ -276,7 +282,8 @@ public class ModifyWallHandler implements CommandHandler, CommandDescriptor {
                 .nullableNumber("heightAtEnd", "Height at end point in cm for sloped walls (null = same as height)")
                 .number("thickness", "Wall thickness in cm")
                 .nullableNumber("arcExtent",
-                        "Arc extent in degrees for curved walls (positive = curve left, negative = curve right, null = straight)")
+                        "Arc extent in degrees for curved walls, from -270 to 270 inclusive "
+                                + "(positive = curve left, negative = curve right, null = straight)")
                 .nullableString("color", "Color as '#RRGGBB' for all sides at once, or null to reset all sides")
                 .nullableString("leftSideColor", "Left side color as '#RRGGBB', or null to reset")
                 .nullableString("rightSideColor", "Right side color as '#RRGGBB', or null to reset")

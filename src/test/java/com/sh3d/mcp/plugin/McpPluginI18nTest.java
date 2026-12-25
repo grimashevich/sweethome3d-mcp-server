@@ -47,7 +47,9 @@ class McpPluginI18nTest {
         "dialog.token.label", "dialog.button.copyToken", "dialog.button.rotateToken",
         "dialog.token.copied.message", "dialog.token.rotate.title",
         "dialog.token.rotate.confirm", "dialog.token.rotate.error",
-        "dialog.token.require", "dialog.token.require.error"
+        "dialog.token.require", "dialog.token.require.error",
+        "dialog.token.configWarning", "dialog.token.configWarning.title",
+        "dialog.token.configWarning.message"
     };
 
     private static final String[] MESSAGE_FORMAT_KEYS = {
@@ -56,7 +58,8 @@ class McpPluginI18nTest {
         "dialog.update.available.message", "dialog.update.upToDate.message",
         "dialog.configure.created.message",
         "dialog.configure.updated.message", "dialog.configure.error",
-        "dialog.token.rotate.error", "dialog.token.require.error"
+        "dialog.token.rotate.error", "dialog.token.require.error",
+        "dialog.token.configWarning.message"
     };
 
     static Stream<Locale> allLocales() {

@@ -1,6 +1,5 @@
 package com.sh3d.mcp.command.handler;
-import com.sh3d.mcp.command.CommandHandler;
-import com.sh3d.mcp.command.CommandDescriptor;
+import com.sh3d.mcp.command.SchemaValidatedHandler;
 import com.sh3d.mcp.command.util.FormatUtil;
 import com.sh3d.mcp.command.util.CatalogSearchUtil;
 import com.sh3d.mcp.command.util.HomeFurnitureFactory;
@@ -25,10 +24,10 @@ import java.util.Map;
  * При нескольких exact match — ошибка disambiguации.
  * Параметр catalogId позволяет выбрать конкретный элемент по ID каталога.
  */
-public class PlaceFurnitureHandler implements CommandHandler, CommandDescriptor {
+public class PlaceFurnitureHandler extends SchemaValidatedHandler {
 
     @Override
-    public Response execute(Request request, HomeAccessor accessor) {
+    protected Response executeValidated(Request request, HomeAccessor accessor) {
         String finiteError = ValidationUtil.validateFiniteInputs(request.getParams(),
                 "x", "y", "angle", "elevation");
         if (finiteError != null) {

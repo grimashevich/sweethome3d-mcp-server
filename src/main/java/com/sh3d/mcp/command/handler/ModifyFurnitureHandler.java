@@ -1,6 +1,5 @@
 package com.sh3d.mcp.command.handler;
-import com.sh3d.mcp.command.CommandHandler;
-import com.sh3d.mcp.command.CommandDescriptor;
+import com.sh3d.mcp.command.SchemaValidatedHandler;
 import com.sh3d.mcp.command.util.FormatUtil;
 import com.sh3d.mcp.command.util.ColorParser;
 import com.sh3d.mcp.command.util.SashUtil;
@@ -26,7 +25,7 @@ import java.util.Map;
  * Обработчик команды "modify_furniture".
  * Изменяет свойства мебели по стабильному строковому ID.
  */
-public class ModifyFurnitureHandler implements CommandHandler, CommandDescriptor {
+public class ModifyFurnitureHandler extends SchemaValidatedHandler {
 
     private static final List<String> MODIFIABLE_KEYS = Arrays.asList(
             "x", "y", "angle", "elevation", "width", "depth", "height",
@@ -34,7 +33,7 @@ public class ModifyFurnitureHandler implements CommandHandler, CommandDescriptor
     );
 
     @Override
-    public Response execute(Request request, HomeAccessor accessor) {
+    protected Response executeValidated(Request request, HomeAccessor accessor) {
         String id = request.getString("id");
         if (id == null) {
             return Response.error("Missing required parameter 'id'");

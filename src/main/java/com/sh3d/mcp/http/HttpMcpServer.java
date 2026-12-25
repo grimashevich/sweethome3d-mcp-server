@@ -321,7 +321,7 @@ public class HttpMcpServer {
         public void handle(HttpExchange exchange) throws IOException {
             try {
                 if (!"GET".equals(exchange.getRequestMethod())) {
-                    exchange.sendResponseHeaders(405, -1);
+                    BodylessResponse.send(exchange, 405);
                     return;
                 }
                 exchange.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");

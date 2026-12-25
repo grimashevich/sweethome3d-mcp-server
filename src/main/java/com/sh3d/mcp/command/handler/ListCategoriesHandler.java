@@ -1,6 +1,7 @@
 package com.sh3d.mcp.command.handler;
 import com.sh3d.mcp.command.CommandHandler;
 import com.sh3d.mcp.command.CommandDescriptor;
+import com.sh3d.mcp.command.util.CatalogSearchUtil;
 
 import com.eteks.sweethome3d.model.FurnitureCatalog;
 import com.eteks.sweethome3d.model.FurnitureCategory;
@@ -34,6 +35,10 @@ public class ListCategoriesHandler implements CommandHandler, CommandDescriptor 
     @Override
     public Response execute(Request request, HomeAccessor accessor) {
         FurnitureCatalog catalog = accessor.getFurnitureCatalog();
+        String catalogError = CatalogSearchUtil.validateFurnitureCatalog(catalog);
+        if (catalogError != null) {
+            return Response.error(catalogError);
+        }
         List<Object> categories = new ArrayList<>();
         int totalItems = 0;
 

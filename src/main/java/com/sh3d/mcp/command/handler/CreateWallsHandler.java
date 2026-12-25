@@ -1,6 +1,5 @@
 package com.sh3d.mcp.command.handler;
-import com.sh3d.mcp.command.CommandHandler;
-import com.sh3d.mcp.command.CommandDescriptor;
+import com.sh3d.mcp.command.SchemaValidatedHandler;
 
 import com.eteks.sweethome3d.model.Home;
 import com.eteks.sweethome3d.model.Wall;
@@ -35,10 +34,10 @@ import java.util.Map;
  *   4. home.addWall(w1..w4)
  * </pre>
  */
-public class CreateWallsHandler implements CommandHandler, CommandDescriptor {
+public class CreateWallsHandler extends SchemaValidatedHandler {
 
     @Override
-    public Response execute(Request request, HomeAccessor accessor) {
+    protected Response executeValidated(Request request, HomeAccessor accessor) {
         String finiteError = ValidationUtil.validateFiniteInputs(request.getParams(),
                 "x", "y", "width", "height", "thickness", "wallHeight");
         if (finiteError != null) {
