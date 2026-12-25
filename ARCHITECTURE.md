@@ -23,22 +23,22 @@ Java 8 или новее, включая встроенную Java 8. Сборк
 ### 1.1 Контекстная диаграмма
 
 ```
-+------------------+     HTTP (Streamable HTTP)      +----------------------------+
-|                  |     JSON-RPC 2.0                |                            |
-|  Claude (LLM)   | -------- POST /mcp -----------> |  SH3D MCP Plugin           |
-|                  |     http://127.0.0.1:9877/mcp   |  (внутри Sweet Home 3D JVM)|
-+------------------+                                 +----------------------------+
-                                                              |
-                                                      +-------v-----------+
-                                                      |  Sweet Home 3D    |
-                                                      |  Java API         |
-                                                      |  (Home, Wall,     |
-                                                      |   Furniture, etc.) |
-                                                      +-------------------+
++----------------------+     HTTP (Streamable HTTP)      +----------------------------+
+|                      |     JSON-RPC 2.0                |                            |
+|  MCP-клиент (LLM)    | -------- POST /mcp -----------> |  SH3D MCP Plugin           |
+|                      |     http://127.0.0.1:9877/mcp   |  (внутри Sweet Home 3D JVM)|
++----------------------+                                 +----------------------------+
+                                                                  |
+                                                          +-------v-----------+
+                                                          |  Sweet Home 3D    |
+                                                          |  Java API         |
+                                                          |  (Home, Wall,     |
+                                                          |   Furniture, etc.) |
+                                                          +-------------------+
 ```
 
 Плагин реализует MCP (Model Context Protocol) версии `2025-03-26` напрямую через Streamable HTTP.
-Внешний MCP-сервер-прокси не требуется — Claude подключается к HTTP endpoint `/mcp` в плагине.
+Внешний MCP-сервер-прокси не требуется — MCP-клиент подключается к HTTP endpoint `/mcp` в плагине.
 
 ### 1.2 Диаграмма компонентов плагина
 
@@ -87,7 +87,7 @@ Java 8 или новее, включая встроенную Java 8. Сборк
 ### 1.4 Потоки данных
 
 ```
-Claude (HTTP клиент)          Плагин
+MCP-клиент (HTTP)             Плагин
     |                          |
     |--- POST /mcp ---------->|  1. McpRequestHandler.handle()
     |   JSON-RPC 2.0          |  2. JsonRpcProtocol.parseRequest(body)
@@ -180,7 +180,7 @@ com.sh3d.mcp/
 └── config/
     ├── PluginConfig.java           # Настройки и версия плагина
     ├── AuthTokenStore.java         # Создание, хранение и ротация токена
-    └── ClaudeDesktopConfigurator.java # Конфигурация локального stdio-моста
+    └── McpClientConfigGenerator.java  # Сниппеты конфигурации MCP-клиентов
 ```
 
 ### 2.2 Описание ключевых классов
@@ -196,13 +196,13 @@ com.sh3d.mcp/
 **`McpSettingsAction extends PluginAction`**
 - Пункт меню "MCP Server..." (в меню Tools)
 - `execute()` -- открывает `McpSettingsDialog` (модальный Swing-диалог настроек)
-- Диалог показывает статус сервера, порт, позволяет start/stop и автоконфигурацию Claude Desktop
+- Диалог показывает статус сервера, порт, позволяет start/stop, копирование Endpoint URL и сниппета выбранного MCP-клиента
 
 **`McpSettingsDialog extends JDialog`**
 - Swing-диалог настроек MCP-сервера
 - Показывает текущий статус (RUNNING/STOPPED), порт, autoStart и режим токена
 - Кнопки Start/Stop для управления сервером
-- Интеграция с `ClaudeDesktopConfigurator` для автоконфигурации Claude Desktop
+- Показывает Endpoint URL и сниппет `McpClientConfigGenerator` для выбранного пресета; файлы внешних клиентов не изменяет
 
 #### Пакет `http`
 
@@ -486,7 +486,7 @@ public interface CommandHandler {
 }
 
 public interface CommandDescriptor {
-    String getDescription();              // Описание для Claude (английский)
+    String getDescription();              // Описание для MCP-клиента (английский)
     Map<String, Object> getSchema();      // JSON Schema параметров
     default String getToolName() { return null; }  // MCP tool name (если отличается от action)
 }
@@ -609,7 +609,7 @@ javaMinimumVersion=1.8
 
 ### 5.1.1 Локализация (i18n)
 
-UI плагина локализован на 18 языков через стандартный Java `ResourceBundle`. MCP-команды и их описания остаются на английском (Claude их читает).
+UI плагина локализован на 18 языков через стандартный Java `ResourceBundle`. MCP-команды и их описания остаются на английском (их читает AI-клиент).
 
 **Resource Bundles:**
 
@@ -756,15 +756,40 @@ sh3d.mcp.requireToken=false
 2. Файл `sh3d-mcp.properties` в папке плагинов
 3. Значения по умолчанию (зашиты в `PluginConfig`)
 
-### 7.3 Автоконфигурация Claude Desktop
+### 7.3 Генерация конфигурации MCP-клиентов
 
-`ClaudeDesktopConfigurator` — утилита для автоматической интеграции с Claude Desktop:
-- Мержит секцию `mcpServers.sweethome3d` в `claude_desktop_config.json`
-- Кросс-платформенный поиск конфига (Windows: `%APPDATA%\Claude\`, macOS: `~/Library/Application Support/Claude/`, Linux: `~/.config/Claude/`)
-- Создаёт `.bak` бэкап перед модификацией существующего конфига
-- Claude Desktop не загружает `"type": "http"` — используется `npx -y mcp-remote@0.14.3` как stdio-мост к `http://127.0.0.1:port/mcp`
-- При включённом токене добавляет `--header-file` с путём к `sh3d-mcp.token.headers`, без значения токена в конфигурации клиента
-- Вызывается из `McpSettingsDialog` по нажатию кнопки
+`McpClientConfigGenerator` (`com.sh3d.mcp.config`) — `public final` класс с приватным конструктором. Он собирает текст конфигурации только в памяти. Ни генератор, ни `McpSettingsDialog` не создают и не изменяют файлы внешних клиентов: диалог показывает Endpoint URL и сниппет, кнопки копируют их в буфер обмена.
+
+`endpointUrl(int port)` возвращает `"http://127.0.0.1:" + port + "/mcp"`. Порт вне диапазона `1..65535` даёт `IllegalArgumentException`. Во всех URL используется `127.0.0.1`, не `localhost`.
+
+Публичная генерация — `generate(ClientPreset preset, int port, boolean requireToken)`. Параметр `requireToken` обязателен: перегрузки `generate` без него нет. `preset == null` или недопустимый порт дают `IllegalArgumentException`. Вызов делегирует в пакетный `generate(preset, port, requireToken, PluginConfig.resolveTokenPath(), isWindowsOs())`. Любой результат заканчивается символом `\n`.
+
+Константы: `MCP_REMOTE_PACKAGE = "mcp-remote@0.14.3"`, `TOKEN_ENV_VAR = "SH3D_MCP_TOKEN"`.
+
+`ClientPreset` (порядок `values()` фиксирован; `toString()` возвращает `getDisplayName()`):
+
+| Пресет | `getDisplayName()` | `getConfigFileHint()` |
+|--------|--------------------|------------------------|
+| `GENERIC_HTTP` | Generic HTTP (MCP JSON) | `.mcp.json` |
+| `CLAUDE_CODE` | Claude Code | `.mcp.json` |
+| `CODEX_CLI` | OpenAI Codex CLI | `~/.codex/config.toml` |
+| `GEMINI_CLI` | Gemini CLI | `~/.gemini/settings.json` |
+| `CURSOR` | Cursor | `~/.cursor/mcp.json` |
+| `VS_CODE` | VS Code / GitHub Copilot | `.vscode/mcp.json` |
+| `STDIO_BRIDGE` | Claude Desktop / stdio bridge | `claude_desktop_config.json` |
+
+JSON-пресеты сериализуются через `JsonUtil.serializePretty`. Форма сниппета зависит от `requireToken`:
+
+- `GENERIC_HTTP` и `CLAUDE_CODE` без токена: `mcpServers.sweethome3d` с `"type": "http"` и `"url"`.
+- `GENERIC_HTTP` с токеном добавляет `"headers": {"Authorization": "Bearer <token>"}`. `<token>` — литеральный плейсхолдер, не содержимое файла.
+- `CLAUDE_CODE` с токеном добавляет `headersHelper`: клиент сам читает файл токена при каждом подключении. Путь — `tokenPath.toAbsolutePath()`. Символы `\r`, `\n` и `\0` в пути отвергаются (`IllegalArgumentException`). Если путь токена не задан — `IllegalStateException("Token path is not configured")`. На POSIX каждая `'` в пути заменяется на `'\''` (так не раскрываются `$`, обратная кавычка, `"`, `\` и пробелы): `t=$(cat '<path>') && t=$(printf '%s' "$t" | tr -d ' \t\r\n') && [ -n "$t" ] && printf '{"Authorization":"Bearer %s"}' "$t"`. `tr -d ' \t\r\n'` удаляет пробелы, табы и переводы строк; `[ -n "$t" ]` не даёт код 0, если после этого токен пуст. Нет файла — цепочка обрывается на `cat` (ненулевой код, пустой stdout). На Windows: `powershell -NoProfile -Command "$ErrorActionPreference='Stop'; $t=(Get-Content -Raw -LiteralPath <pathExpr>).Trim(); if(-not $t){exit 1}; ConvertTo-Json -Compress @{Authorization='Bearer '+$t}"`. `$ErrorActionPreference='Stop'` прерывает чтение отсутствующего файла, `Trim()` и `if(-not $t){exit 1}` отсекают пустой токен. В `<pathExpr>` удваиваются все пять одинарных кавычек PowerShell: `'`, U+2018, U+2019, U+201A и U+201B. Пока в пути нет `%` и `"`, это одна одинарная строка. Если `%` или `"` есть, путь собирается в скобках конкатенацией: текстовые фрагменты остаются в одинарных кавычках, `%` заменяется на `[char]37`, `"` — на `[char]34` (путь из одного такого символа тоже в скобках, например `([char]37)`). Внутри `-Command "..."` не остаётся `%`, поэтому cmd.exe не раскрывает `%VAR%`, и не остаётся внутренней `"`, поэтому кавычка не обрывает аргумент.
+- `CODEX_CLI` — TOML, не JSON: `url = "http://127.0.0.1:<port>/mcp"`; при токене добавляется `bearer_token_env_var = "SH3D_MCP_TOKEN"`.
+- `GEMINI_CLI` использует ключ `"httpUrl"`, а не `"url"`. С токеном заголовок — `"Bearer $SH3D_MCP_TOKEN"`.
+- `CURSOR`: только `"url"`, без `"type"`. С токеном заголовок — `"Bearer ${env:SH3D_MCP_TOKEN}"`.
+- `VS_CODE`: корневой ключ `"servers"`, не `"mcpServers"`, плюс `"type": "http"`. С токеном добавляется `"inputs"` — один объект `promptString` (`id` = `sh3d-mcp-token`, `description` = `Sweet Home 3D MCP bearer token`, `password` = true) и заголовок `"Bearer ${input:sh3d-mcp-token}"`.
+- `STDIO_BRIDGE` — пример stdio-only клиента. Claude Desktop не загружает `"type": "http"`, поэтому сниппет задаёт локальную команду: `command` = `npx`, `args` = `["-y", "mcp-remote@0.14.3", "<url>"]`. С токеном в `args` добавляются `--header-file` и абсолютный путь `AuthTokenStore.headersPathFor(tokenPath)`; подстроки `Bearer` в сниппете нет. Если путь токена не задан — та же `IllegalStateException("Token path is not configured")`.
+
+Секрет в сниппет не попадает ни при `requireToken=false`, ни при `requireToken=true`: генератор не читает содержимое файла токена и не подставляет его значение. Клиент получает плейсхолдер, имя переменной окружения, запрос пароля или путь к файлу, который читает уже сам клиент. Если `generate` бросает `IllegalStateException` или `IllegalArgumentException`, `McpSettingsDialog` показывает сообщение в области сниппета и выключает кнопку копирования; после успешной генерации кнопка снова включена.
 
 ### 7.4 Логирование
 
@@ -801,7 +826,7 @@ sh3d-mcp-plugin/
 |   |   |   |   |   |-- csg/     # Булевы операции
 |   |   |   |   |-- util/        # Общие утилиты
 |   |   |   |-- bridge/          # HomeAccessor, CheckpointManager, ObjectResolver, SafeHomeReader, ...
-|   |   |   |-- config/          # PluginConfig, AuthTokenStore, ClaudeDesktopConfigurator
+|   |   |   |-- config/          # PluginConfig, AuthTokenStore, McpClientConfigGenerator
 |   |   |
 |   |   |-- resources/
 |   |       |-- ApplicationPlugin.properties
@@ -863,7 +888,7 @@ cp target/sh3d-mcp-plugin-1.3.0.sh3p "$APPDATA/eTeks/Sweet Home 3D/plugins/"
 ### 9.1 MCP Handshake: initialize → tools/list
 
 ```
-Claude                    McpRequestHandler     SessionManager    CommandRegistry
+MCP-клиент                McpRequestHandler     SessionManager    CommandRegistry
   |                            |                     |                |
   |-- POST /mcp ------------->|                     |                |
   |   method: initialize       |                     |                |
@@ -894,7 +919,7 @@ Claude                    McpRequestHandler     SessionManager    CommandRegistr
 ### 9.2 Успешный tools/call: get_state
 
 ```
-Claude                    McpRequestHandler    CommandRegistry    GetStateHandler    HomeAccessor    EDT
+MCP-клиент                McpRequestHandler    CommandRegistry    GetStateHandler    HomeAccessor    EDT
   |                            |                    |                  |                 |            |
   |-- POST /mcp ------------->|                    |                  |                 |            |
   |   method: tools/call       |                    |                  |                 |            |
@@ -927,7 +952,7 @@ Claude                    McpRequestHandler    CommandRegistry    GetStateHandle
 ### 9.3 Сценарий с ошибкой: неизвестный tool
 
 ```
-Claude                    McpRequestHandler
+MCP-клиент                McpRequestHandler
   |                            |
   |-- POST /mcp ------------->|
   |   method: tools/call       |
@@ -945,7 +970,7 @@ Claude                    McpRequestHandler
 ### 9.4 Сценарий: невалидный JSON
 
 ```
-Claude                    McpRequestHandler    JsonRpcProtocol
+MCP-клиент                McpRequestHandler    JsonRpcProtocol
   |                            |                    |
   |-- POST /mcp ------------->|                    |
   |   body: "not json"        |                    |
@@ -1042,7 +1067,7 @@ namespace, отделяющий плагин от кодовой базы SH3D.
 
 **Контекст:**
 Исходная архитектура (ADR-001) предполагала TCP-сервер в плагине + внешний MCP-сервер (Java 21,
-MCP SDK) как прокси между Claude и плагином. Это работало, но имело недостатки:
+MCP SDK) как прокси между MCP-клиентом и плагином. Это работало, но имело недостатки:
 два отдельных процесса, две сборки, необходимость синхронизации версий.
 
 **Решение:** Встроить MCP-сервер (Streamable HTTP) непосредственно в плагин.
@@ -1056,7 +1081,7 @@ MCP SDK) как прокси между Claude и плагином. Это ра�
 **Последствия:**
 - (+) Один процесс, одна сборка, одна конфигурация
 - (+) По-прежнему ноль внешних зависимостей (`com.sun.net.httpserver` в JDK)
-- (+) Прямое подключение Claude → плагин (меньше latency)
+- (+) Прямое подключение MCP-клиента к плагину (меньше latency)
 - (+) `.mcp.json` стал проще: `"type": "http"` вместо stdio + JAR path
 - (-) Встроенный `HttpServer` не поддерживает HTTP/2 и асинхронный API
 - (-) Плагин берёт на себя JSON-RPC 2.0 и MCP session management (компенсируется простотой протокола)

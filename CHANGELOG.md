@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The settings dialog shows **Endpoint URL** with **Copy URL**, and a **Client** preset for Generic HTTP, Claude Code, OpenAI Codex CLI, Gemini CLI, Cursor, VS Code / GitHub Copilot, and Claude Desktop / stdio bridge. The token-rotation warning is vendor-neutral and translated into 18 languages. README section **Connecting AI Clients** documents these clients.
+
+### Fixed
+
+- The port number in the server status and in the startup error message is no longer formatted with a locale thousands separator (`9877` instead of `9,877`).
+- Consecutive spaces in configuration-warning paths are preserved in the settings dialog HTML label.
+
+### Removed
+
+- The **Auto-configure Claude Desktop** button and the internal class `ClaudeDesktopConfigurator`. The plugin no longer writes configuration files of external clients.
+
 ## [1.3.0] - 2026-12-25
 
 ### Security

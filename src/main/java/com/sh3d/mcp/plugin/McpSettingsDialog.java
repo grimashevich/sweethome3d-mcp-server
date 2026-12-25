@@ -1,7 +1,7 @@
 package com.sh3d.mcp.plugin;
 
 import com.sh3d.mcp.config.AuthTokenStore;
-import com.sh3d.mcp.config.ClaudeDesktopConfigurator;
+import com.sh3d.mcp.config.McpClientConfigGenerator;
 import com.sh3d.mcp.config.PluginConfig;
 import com.sh3d.mcp.http.HttpMcpServer;
 import com.sh3d.mcp.server.ServerState;
@@ -21,7 +21,6 @@ import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URI;
 import java.net.URL;
-import java.nio.file.Path;
 import java.text.MessageFormat;
 import java.util.Collections;
 import java.util.List;
@@ -31,7 +30,7 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
- * Диалог настроек MCP-сервера: управление сервером + автоконфигурация Claude Desktop.
+ * Диалог настроек MCP-сервера: управление сервером и конфигурация клиентов MCP.
  */
 public class McpSettingsDialog extends JDialog {
 
@@ -50,8 +49,12 @@ public class McpSettingsDialog extends JDialog {
     private JButton checkUpdatesButton;
     private JTextField portField;
     private JButton toggleButton;
-    private JTextArea jsonArea;
-    private JButton configureButton;
+    private JTextField endpointField;
+    private JButton copyUrlButton;
+    private JComboBox<McpClientConfigGenerator.ClientPreset> clientComboBox;
+    private JTextArea configArea;
+    private JButton copyConfigButton;
+    private JLabel configHintLabel;
     private JPasswordField tokenField;
     private JButton copyTokenButton;
     private JButton rotateTokenButton;
@@ -103,11 +106,32 @@ public class McpSettingsDialog extends JDialog {
     }
 
     private static String escapeHtml(String text) {
-        return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+        String escaped = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+        StringBuilder out = new StringBuilder(escaped.length());
+        for (int index = 0; index < escaped.length(); ) {
+            if (escaped.charAt(index) != ' ') {
+                out.append(escaped.charAt(index++));
+                continue;
+            }
+            int end = index;
+            while (end < escaped.length() && escaped.charAt(end) == ' ') {
+                end++;
+            }
+            if (end - index == 1) {
+                out.append(' ');
+            } else {
+                for (int space = index; space < end; space++) {
+                    out.append("&nbsp;");
+                }
+            }
+            index = end;
+        }
+        return out.toString();
     }
 
     private void initComponents() {
         statusLabel = new JLabel();
+        statusLabel.setName("statusLabel");
         statusLabel.setFont(statusLabel.getFont().deriveFont(Font.BOLD));
 
         versionLabel = new JLabel(MessageFormat.format(bundle.getString("dialog.version.text"), pluginVersion));
@@ -121,22 +145,39 @@ public class McpSettingsDialog extends JDialog {
         toggleButton = new JButton();
         toggleButton.addActionListener(e -> onToggle());
 
-        jsonArea = new JTextArea(8, 42);
-        jsonArea.setEditable(false);
-        jsonArea.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
-        updateJsonArea();
-        installContextMenu(jsonArea);
+        endpointField = new JTextField(28);
+        endpointField.setName("endpointField");
+        endpointField.setEditable(false);
+        endpointField.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
 
-        // Обновлять JSON при изменении порта
+        copyUrlButton = new JButton(bundle.getString("dialog.button.copyUrl"));
+        copyUrlButton.setName("copyUrlButton");
+        copyUrlButton.addActionListener(e -> onCopyUrl());
+
+        clientComboBox = new JComboBox<>(McpClientConfigGenerator.ClientPreset.values());
+        clientComboBox.setName("clientComboBox");
+        clientComboBox.setSelectedItem(McpClientConfigGenerator.ClientPreset.GENERIC_HTTP);
+
+        configArea = new JTextArea(8, 42);
+        configArea.setName("configArea");
+        configArea.setEditable(false);
+        configArea.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
+        installContextMenu(configArea);
+
+        copyConfigButton = new JButton(bundle.getString("dialog.button.copyClipboard"));
+        copyConfigButton.setName("copyConfigButton");
+        copyConfigButton.addActionListener(e -> onCopyConfig());
+
+        configHintLabel = new JLabel();
+        configHintLabel.setName("configHintLabel");
+
         portField.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
-            @Override public void insertUpdate(javax.swing.event.DocumentEvent e) { updateJsonArea(); }
-            @Override public void removeUpdate(javax.swing.event.DocumentEvent e) { updateJsonArea(); }
-            @Override public void changedUpdate(javax.swing.event.DocumentEvent e) { updateJsonArea(); }
+            @Override public void insertUpdate(javax.swing.event.DocumentEvent e) { updateConfigArea(); }
+            @Override public void removeUpdate(javax.swing.event.DocumentEvent e) { updateConfigArea(); }
+            @Override public void changedUpdate(javax.swing.event.DocumentEvent e) { updateConfigArea(); }
         });
-
-        configureButton = new JButton(bundle.getString("dialog.button.autoConfigure"));
-        configureButton.setToolTipText(bundle.getString("dialog.button.autoConfigure.tooltip"));
-        configureButton.addActionListener(e -> onAutoConfigure());
+        clientComboBox.addActionListener(e -> updateConfigArea());
+        updateConfigArea();
 
         tokenField = new JPasswordField(20);
         tokenField.setEditable(false);
@@ -213,37 +254,38 @@ public class McpSettingsDialog extends JDialog {
 
         content.add(serverPanel, BorderLayout.NORTH);
 
-        // --- MCP Configuration panel ---
-        JPanel claudePanel = new JPanel(new BorderLayout(0, 6));
-        claudePanel.setBorder(BorderFactory.createTitledBorder(
+        JPanel configPanel = new JPanel(new BorderLayout(0, 6));
+        configPanel.setBorder(BorderFactory.createTitledBorder(
                 BorderFactory.createEtchedBorder(), bundle.getString("dialog.config.border"),
                 TitledBorder.LEFT, TitledBorder.TOP));
 
-        JScrollPane scrollPane = new JScrollPane(jsonArea);
+        JPanel selectors = new JPanel(new GridBagLayout());
+        GridBagConstraints row = new GridBagConstraints();
+        row.insets = new Insets(2, 4, 2, 4);
+        row.anchor = GridBagConstraints.WEST;
+        row.gridx = 0; row.gridy = 0;
+        selectors.add(new JLabel(bundle.getString("dialog.endpoint.label")), row);
+        row.gridx = 1; row.fill = GridBagConstraints.HORIZONTAL; row.weightx = 1;
+        selectors.add(endpointField, row);
+        row.gridx = 2; row.fill = GridBagConstraints.NONE; row.weightx = 0;
+        selectors.add(copyUrlButton, row);
+        row.gridx = 0; row.gridy = 1; row.gridwidth = 1;
+        selectors.add(new JLabel(bundle.getString("dialog.client.label")), row);
+        row.gridx = 1; row.gridwidth = 2; row.fill = GridBagConstraints.HORIZONTAL; row.weightx = 1;
+        selectors.add(clientComboBox, row);
+        configPanel.add(selectors, BorderLayout.NORTH);
+
+        JScrollPane scrollPane = new JScrollPane(configArea);
         scrollPane.setVerticalScrollBarPolicy(ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED);
-        claudePanel.add(scrollPane, BorderLayout.CENTER);
+        configPanel.add(scrollPane, BorderLayout.CENTER);
 
-        JPanel claudeButtons = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
-        JButton copyButton = new JButton(bundle.getString("dialog.button.copyClipboard"));
-        copyButton.addActionListener(e -> onCopyJson());
-        claudeButtons.add(copyButton);
-        claudeButtons.add(configureButton);
-
-        // Показать путь к конфигу
-        Path configPath = ClaudeDesktopConfigurator.resolveConfigPath();
-        if (configPath != null) {
-            JLabel pathLabel = new JLabel(configPath.toString());
-            pathLabel.setFont(pathLabel.getFont().deriveFont(Font.ITALIC, 10f));
-            pathLabel.setForeground(Color.GRAY);
-            JPanel claudeBottom = new JPanel(new BorderLayout(0, 4));
-            claudeBottom.add(claudeButtons, BorderLayout.NORTH);
-            claudeBottom.add(pathLabel, BorderLayout.SOUTH);
-            claudePanel.add(claudeBottom, BorderLayout.SOUTH);
-        } else {
-            claudePanel.add(claudeButtons, BorderLayout.SOUTH);
-        }
-
-        content.add(claudePanel, BorderLayout.CENTER);
+        JPanel configButtons = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        configButtons.add(copyConfigButton);
+        JPanel configBottom = new JPanel(new BorderLayout(0, 4));
+        configBottom.add(configButtons, BorderLayout.NORTH);
+        configBottom.add(configHintLabel, BorderLayout.SOUTH);
+        configPanel.add(configBottom, BorderLayout.SOUTH);
+        content.add(configPanel, BorderLayout.CENTER);
 
         // --- Bottom panel: GitHub link (left) + Close (right) ---
         JPanel bottomPanel = new JPanel(new BorderLayout());
@@ -265,12 +307,18 @@ public class McpSettingsDialog extends JDialog {
     private void updateState(ServerState state) {
         switch (state) {
             case RUNNING:
-                statusLabel.setText(MessageFormat.format(bundle.getString("dialog.status.running"), httpServer.getPort()));
+                String runningPort = String.valueOf(httpServer.getPort());
+                statusLabel.setText(MessageFormat.format(bundle.getString("dialog.status.running"),
+                        runningPort));
                 statusLabel.setForeground(new Color(0, 128, 0));
                 toggleButton.setText(bundle.getString("dialog.button.stop"));
                 toggleButton.setEnabled(true);
                 portField.setEnabled(false);
+                if (!runningPort.equals(portField.getText().trim())) {
+                    portField.setText(runningPort);
+                }
                 updateTokenField();
+                updateConfigArea();
                 break;
             case STOPPED:
                 statusLabel.setText(bundle.getString("dialog.status.stopped"));
@@ -281,7 +329,8 @@ public class McpSettingsDialog extends JDialog {
                 // Показать ошибку при неудачном старте
                 Exception error = httpServer.getLastStartupError();
                 if (error != null) {
-                    showError(MessageFormat.format(bundle.getString("dialog.error.startFailed"), httpServer.getPort(), error.getMessage()));
+                    showError(MessageFormat.format(bundle.getString("dialog.error.startFailed"),
+                            String.valueOf(httpServer.getPort()), error.getMessage()));
                 }
                 break;
             case STARTING:
@@ -441,40 +490,40 @@ public class McpSettingsDialog extends JDialog {
         return httpServer.getPort();
     }
 
-    private void updateJsonArea() {
-        jsonArea.setText(ClaudeDesktopConfigurator.generateMcpJson(getDisplayPort(), httpServer.isRequireToken()));
-        jsonArea.setCaretPosition(0);
-    }
-
-    private void onCopyJson() {
-        String json = jsonArea.getText();
-        Toolkit.getDefaultToolkit().getSystemClipboard()
-                .setContents(new StringSelection(json), null);
-        JOptionPane.showMessageDialog(this, bundle.getString("dialog.clipboard.message"),
-                bundle.getString("dialog.clipboard.title"), JOptionPane.INFORMATION_MESSAGE);
-    }
-
-    private void onAutoConfigure() {
+    private void updateConfigArea() {
         int port = getDisplayPort();
-        int choice = JOptionPane.showConfirmDialog(this,
-                bundle.getString("dialog.configure.confirm.message"),
-                bundle.getString("dialog.configure.confirm.title"),
-                JOptionPane.OK_CANCEL_OPTION, JOptionPane.QUESTION_MESSAGE);
-
-        if (choice != JOptionPane.OK_OPTION) return;
-
-        try {
-            ClaudeDesktopConfigurator.ConfigureResult result =
-                    ClaudeDesktopConfigurator.configure(port, httpServer.isRequireToken());
-            String msg = result.isCreated()
-                    ? MessageFormat.format(bundle.getString("dialog.configure.created.message"), result.getConfigPath())
-                    : MessageFormat.format(bundle.getString("dialog.configure.updated.message"), result.getConfigPath(), result.getBackupPath());
-            JOptionPane.showMessageDialog(this, msg,
-                    bundle.getString("dialog.configure.success.title"), JOptionPane.INFORMATION_MESSAGE);
-        } catch (IOException ex) {
-            LOG.log(Level.WARNING, "Auto-configure failed", ex);
-            showError(MessageFormat.format(bundle.getString("dialog.configure.error"), ex.getMessage()));
+        McpClientConfigGenerator.ClientPreset preset =
+                (McpClientConfigGenerator.ClientPreset) clientComboBox.getSelectedItem();
+        if (preset == null) {
+            preset = McpClientConfigGenerator.ClientPreset.GENERIC_HTTP;
         }
+        endpointField.setText(McpClientConfigGenerator.endpointUrl(port));
+        try {
+            configArea.setText(McpClientConfigGenerator.generate(preset, port, httpServer.isRequireToken()));
+            copyConfigButton.setEnabled(true);
+        } catch (IllegalStateException | IllegalArgumentException ex) {
+            String message = ex.getMessage();
+            configArea.setText(message == null || message.isEmpty() ? ex.toString() : message);
+            copyConfigButton.setEnabled(false);
+        }
+        configArea.setCaretPosition(0);
+        configHintLabel.setText(MessageFormat.format(
+                bundle.getString("dialog.config.hint"), preset.getConfigFileHint()));
+    }
+
+    private void onCopyUrl() {
+        copyToClipboard(endpointField.getText(), "dialog.clipboard.urlCopied");
+    }
+
+    private void onCopyConfig() {
+        copyToClipboard(configArea.getText(), "dialog.clipboard.message");
+    }
+
+    private void copyToClipboard(String text, String messageKey) {
+        Toolkit.getDefaultToolkit().getSystemClipboard()
+                .setContents(new StringSelection(text), null);
+        JOptionPane.showMessageDialog(this, bundle.getString(messageKey),
+                bundle.getString("dialog.clipboard.title"), JOptionPane.INFORMATION_MESSAGE);
     }
 
     private void updateTokenField() {
@@ -506,7 +555,7 @@ public class McpSettingsDialog extends JDialog {
             showError(MessageFormat.format(bundle.getString("dialog.token.require.error"), ex.getMessage()));
         }
         updateTokenField();
-        updateJsonArea();
+        updateConfigArea();
     }
 
     private void onCopyToken() {
