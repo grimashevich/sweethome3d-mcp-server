@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The Host/Origin tests also accept `400` for a missing `Host` in HTTP/1.1, repeated `Host` headers, or comma-separated `Host` values when a `text/html` response contains the `400 Bad Request` heading followed by a recognized `Host` diagnostic. Some JDK builds, such as 11.0.33 and 17.0.21, can return this response before the request reaches the plugin. The plugin returns `403` when its Host or Origin check rejects a request. By [@vitalybu](https://github.com/vitalybu), [PR #18](../../pull/18).
+
 ## [1.2.0] - 2026-10-21
 
 ### Security
