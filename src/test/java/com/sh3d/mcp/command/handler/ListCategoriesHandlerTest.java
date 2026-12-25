@@ -138,7 +138,7 @@ class ListCategoriesHandlerTest {
     // ==================== Empty catalog ====================
 
     @Test
-    void testEmptyCatalogReturnsEmptyList() {
+    void testEmptyCatalogReturnsInstallationHint() {
         FurnitureCatalog emptyCatalog = new FurnitureCatalog();
         UserPreferences emptyPrefs = mock(UserPreferences.class);
         when(emptyPrefs.getFurnitureCatalog()).thenReturn(emptyCatalog);
@@ -147,10 +147,10 @@ class ListCategoriesHandlerTest {
         Request req = new Request("list_categories", Collections.emptyMap());
         Response resp = handler.execute(req, emptyAccessor);
 
-        assertTrue(resp.isOk());
-        List<?> categories = (List<?>) resp.getData().get("categories");
-        assertTrue(categories.isEmpty());
-        assertEquals(0, ((Number) resp.getData().get("totalItems")).intValue());
+        assertTrue(resp.isError());
+        assertTrue(resp.getMessage().contains("furniture catalog is empty"));
+        assertTrue(resp.getMessage().contains("Microsoft Store"));
+        assertTrue(resp.getMessage().contains("https://www.sweethome3d.com"));
     }
 
     // ==================== Null category name is skipped ====================

@@ -86,6 +86,18 @@ public final class CatalogSearchUtil {
 
     // ======================== Furniture search ========================
 
+    /** Проверяет весь каталог до фильтрации: пустая категория не означает наличие мебели. */
+    public static String validateFurnitureCatalog(FurnitureCatalog catalog) {
+        for (FurnitureCategory category : catalog.getCategories()) {
+            if (!category.getFurniture().isEmpty()) {
+                return null;
+            }
+        }
+        return "The furniture catalog is empty. The Microsoft Store version of Sweet Home 3D "
+                + "does not expose its furniture catalog to plugins. "
+                + "Install Sweet Home 3D from https://www.sweethome3d.com.";
+    }
+
     /**
      * Ищет мебель по catalogId или name.
      *
@@ -100,6 +112,11 @@ public final class CatalogSearchUtil {
             String name,
             String catalogId,
             Predicate<CatalogPieceOfFurniture> filter) {
+
+        String catalogError = validateFurnitureCatalog(catalog);
+        if (catalogError != null) {
+            return FurnitureSearchResult.error(catalogError);
+        }
 
         // 1. Поиск по catalogId (приоритет)
         if (catalogId != null && !catalogId.trim().isEmpty()) {

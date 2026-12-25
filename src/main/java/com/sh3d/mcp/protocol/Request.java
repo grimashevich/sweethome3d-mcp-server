@@ -41,6 +41,14 @@ public class Request {
     }
 
     /**
+     * Возвращает значение параметра для предварительных проверок;
+     * не считается чтением обработчиком.
+     */
+    public Object peekParam(String key) {
+        return params.get(key);
+    }
+
+    /**
      * Returns string parameter or null if absent.
      */
     public String getString(String key) {

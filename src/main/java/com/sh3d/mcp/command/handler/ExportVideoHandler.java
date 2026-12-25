@@ -6,8 +6,7 @@ import com.eteks.sweethome3d.model.Selectable;
 import com.eteks.sweethome3d.model.UserPreferences;
 import com.sh3d.mcp.bridge.HomeAccessor;
 import com.sh3d.mcp.bridge.PathValidator;
-import com.sh3d.mcp.command.CommandDescriptor;
-import com.sh3d.mcp.command.CommandHandler;
+import com.sh3d.mcp.command.SchemaValidatedHandler;
 import com.sh3d.mcp.command.util.CameraPath;
 import com.sh3d.mcp.command.util.SchemaBuilder;
 import com.sh3d.mcp.command.util.ValidationUtil;
@@ -48,7 +47,7 @@ import static com.sh3d.mcp.command.util.SchemaUtil.enumProp;
  * {@code waitSec}, whichever comes first, so long tours don't outlive a client's tool-call timeout;
  * "export_video_status" ({@link ExportVideoStatusHandler}) follows the job from there.
  */
-public class ExportVideoHandler implements CommandHandler, CommandDescriptor {
+public class ExportVideoHandler extends SchemaValidatedHandler {
 
     private static final Logger LOG = Logger.getLogger(ExportVideoHandler.class.getName());
 
@@ -171,7 +170,7 @@ public class ExportVideoHandler implements CommandHandler, CommandDescriptor {
     }
 
     @Override
-    public Response execute(Request request, HomeAccessor accessor) {
+    protected Response executeValidated(Request request, HomeAccessor accessor) {
         long generation = currentCancelGeneration();
         // Cheap check first: a refused call must not clone the home or create directories
         Response busy = busyError();

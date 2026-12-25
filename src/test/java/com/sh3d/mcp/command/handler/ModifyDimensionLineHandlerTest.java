@@ -251,7 +251,7 @@ class ModifyDimensionLineHandlerTest {
     }
 
     @Test
-    void testLargeFiniteAndIntegerValuesAccepted() {
+    void testOversizedIntegerCoordinateIsRejectedBeforeAnyChange() {
         DimensionLine dim = addDimensionLine(home, 0, 0, 500, 0, 25);
 
         Map<String, Object> p = new LinkedHashMap<>();
@@ -260,8 +260,25 @@ class ModifyDimensionLineHandlerTest {
         p.put("offset", -40L);
         Response resp = handler.execute(new Request("modify_dimension_line", p), accessor);
 
+        assertTrue(resp.isError());
+        assertTrue(resp.getMessage().contains("xEnd"), resp.getMessage());
+        assertTrue(resp.getMessage().contains("100000"), resp.getMessage());
+        assertLineIs(dim, 0, 0, 500, 0, 25);
+    }
+
+    @Test
+    void testIntegerCoordinateAtLimitAndLongOffsetAreAccepted() {
+        DimensionLine dim = addDimensionLine(home, 0, 0, 500, 0, 25);
+
+        Map<String, Object> p = new LinkedHashMap<>();
+        p.put("id", dim.getId());
+        p.put("xEnd", 100000);
+        p.put("offset", -40L);
+        Response resp = handler.execute(new Request("modify_dimension_line", p), accessor);
+
         assertTrue(resp.isOk(), resp.getMessage());
-        assertLineIs(dim, 0, 0, 1_000_000, 0, -40);
+        assertLineIs(dim, 0, 0, 100000, 0, -40);
+        assertResponseDescribes(resp, dim);
     }
 
     // ---- Finite values whose line is not finite ----
@@ -296,16 +313,16 @@ class ModifyDimensionLineHandlerTest {
     }
 
     @Test
-    void testHugeFiniteLineIsReportedAsStored() {
-        // beyond 9.2e16 rounding through long used to report 9.223372036854776E16 instead
+    void testHugeFiniteLineIsRejectedBeforeAnyChange() {
+        // Новое ограничение входа действует до изменения размерной линии.
         DimensionLine dim = addDimensionLine(home, 0, 0, 500, 0, 25);
 
         Response resp = exec(dim.getId(), "xEnd", 1e17);
 
-        assertTrue(resp.isOk(), resp.getMessage());
-        assertEquals(1e17f, dim.getXEnd(), 0f);
-        assertEquals((double) dim.getXEnd(), ((Number) resp.getData().get("xEnd")).doubleValue(), 0.0);
-        assertEquals((double) dim.getLength(), ((Number) resp.getData().get("length")).doubleValue(), 0.0);
+        assertTrue(resp.isError());
+        assertTrue(resp.getMessage().contains("xEnd"), resp.getMessage());
+        assertTrue(resp.getMessage().contains("100000"), resp.getMessage());
+        assertLineIs(dim, 0, 0, 500, 0, 25);
     }
 
     // ---- Identity and level ----

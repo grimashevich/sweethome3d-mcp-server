@@ -2,7 +2,6 @@ package com.sh3d.mcp.e2e;
 
 import com.eteks.sweethome3d.model.Home;
 
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -67,11 +66,23 @@ class CatalogCameraLiveIT extends LiveEditingTestBase {
     }
 
     @Test
-    @Disabled("Not in 1.2.0: rejecting non-string query values; the schema types query as a string, but all catalog commands accept non-string values")
     void listTexturesRejectsANonStringQueryWithoutChangingTheScene() {
         createRoom(0, 0, "E2E kept");
-        // Уточнение: в tools/list у query задан "type": "string", но query:123 принимается как строка поиска.
+        // У query в tools/list "type": "string" — число отклоняется с понятным текстом.
         assertRejectedWithoutChange("list_textures_catalog", McpLiveClient.args("query", 123));
+        ToolResult result = mcp.callTool("list_textures_catalog", McpLiveClient.args("query", 123));
+        assertTrue(result.isError(), result.toString());
+        assertTrue(result.text().contains("Invalid parameter 'query': expected string, got number"), result.toString());
+    }
+
+    @Test
+    void modifyFurnitureRejectsANumericNameWithoutChangingTheScene() {
+        createRoom(0, 0, "E2E kept");
+        String id = placeResizableFurniture(150, 150);
+        // x из того же запроса не применяется — проверка типа идёт до команды.
+        assertRejectedWithoutChange("modify_furniture", McpLiveClient.args("id", id, "x", 300, "name", 42));
+        ToolResult result = mcp.callTool("modify_furniture", McpLiveClient.args("id", id, "x", 300, "name", 42));
+        assertTrue(result.text().contains("Invalid parameter 'name': expected string, got number"), result.toString());
     }
 
     @Test

@@ -276,13 +276,13 @@ class AddDimensionLineHandlerTest {
     }
 
     @Test
-    void testHugeFiniteLineIsAcceptedAndReportedAsStored() {
+    void testHugeFiniteLineIsRejectedBeforeCreation() {
         Response resp = exec(params(0, 0, 1e17, 0, 25));
 
-        assertTrue(resp.isOk(), resp.getMessage());
-        DimensionLine dim = new ArrayList<>(home.getDimensionLines()).get(0);
-        assertEquals((double) dim.getXEnd(), ((Number) resp.getData().get("xEnd")).doubleValue(), 0.0);
-        assertEquals((double) dim.getLength(), ((Number) resp.getData().get("length")).doubleValue(), 0.0);
+        assertTrue(resp.isError());
+        assertTrue(resp.getMessage().contains("xEnd"), resp.getMessage());
+        assertTrue(resp.getMessage().contains("100000"), resp.getMessage());
+        assertTrue(home.getDimensionLines().isEmpty());
     }
 
     @Test

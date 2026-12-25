@@ -3,6 +3,7 @@ package com.sh3d.mcp.command.handler;
 import java.util.Locale;
 import com.sh3d.mcp.command.CommandHandler;
 import com.sh3d.mcp.command.CommandDescriptor;
+import com.sh3d.mcp.command.util.CatalogSearchUtil;
 
 import com.eteks.sweethome3d.model.CatalogPieceOfFurniture;
 import com.eteks.sweethome3d.model.FurnitureCatalog;
@@ -56,6 +57,10 @@ public class ListFurnitureCatalogHandler implements CommandHandler, CommandDescr
         }
 
         FurnitureCatalog catalog = accessor.getFurnitureCatalog();
+        String catalogError = CatalogSearchUtil.validateFurnitureCatalog(catalog);
+        if (catalogError != null) {
+            return Response.error(catalogError);
+        }
         List<Object> results = new ArrayList<>();
 
         for (FurnitureCategory cat : catalog.getCategories()) {

@@ -191,7 +191,11 @@ kill -0 "$SH3D_PID" 2>/dev/null || die "port $PORT answers, but Sweet Home 3D is
 log "the MCP server is up"
 
 # ── Tests ───────────────────────────────────────────────────────────────────
-MVN_ARGS=(-Pe2e verify --no-transfer-progress "-Dsh3d.e2e.port=$PORT" "-Dsh3d.e2e.workDir=$WORK_DIR")
+# java.specification.version of the JVM running Sweet Home 3D ("1.8", "11", ...): some tests skip cases that
+# hang Sweet Home 3D itself on Java 8.
+APP_JAVA_VERSION=$("$JAVA" -XshowSettings:properties -version 2>&1 | sed -n 's/^ *java\.specification\.version = //p')
+MVN_ARGS=(-Pe2e verify --no-transfer-progress "-Dsh3d.e2e.port=$PORT" "-Dsh3d.e2e.workDir=$WORK_DIR"
+  "-Dsh3d.e2e.appJavaVersion=$APP_JAVA_VERSION")
 if [ -n "${SH3D_E2E_TOKEN_FILE:-}" ]; then
   MVN_ARGS+=("-Dsh3d.e2e.tokenFile=$SH3D_E2E_TOKEN_FILE")
 fi

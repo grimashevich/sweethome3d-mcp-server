@@ -1,6 +1,5 @@
 package com.sh3d.mcp.command.handler;
-import com.sh3d.mcp.command.CommandHandler;
-import com.sh3d.mcp.command.CommandDescriptor;
+import com.sh3d.mcp.command.SchemaValidatedHandler;
 import com.sh3d.mcp.command.util.FormatUtil;
 import com.sh3d.mcp.command.util.CatalogSearchUtil;
 import com.sh3d.mcp.command.util.HomeFurnitureFactory;
@@ -19,6 +18,7 @@ import com.sh3d.mcp.command.util.ValidationUtil;
 import com.sh3d.mcp.protocol.Response;
 
 import com.sh3d.mcp.command.util.SchemaBuilder;
+import com.sh3d.mcp.command.util.SchemaUtil;
 
 import static com.sh3d.mcp.command.util.FormatUtil.round2;
 
@@ -34,13 +34,13 @@ import java.util.Map;
  * При нескольких exact match — ошибка disambiguации.
  * Параметр catalogId позволяет выбрать конкретный элемент по ID каталога.
  */
-public class PlaceDoorOrWindowHandler implements CommandHandler, CommandDescriptor {
+public class PlaceDoorOrWindowHandler extends SchemaValidatedHandler {
 
-    /** Запас глубины коробки над толщиной стены — как в PlanController SH3D. */
+    /** Запас толщины (thicknessEpsilon) — как в PlanController SH3D, в сантиметрах. */
     private static final float FRAME_DEPTH_MARGIN = 0.00075f;
 
     @Override
-    public Response execute(Request request, HomeAccessor accessor) {
+    protected Response executeValidated(Request request, HomeAccessor accessor) {
         String finiteError = ValidationUtil.validateFiniteInputs(request.getParams(),
                 "position", "elevation");
         if (finiteError != null) {
@@ -72,6 +72,13 @@ public class PlaceDoorOrWindowHandler implements CommandHandler, CommandDescript
         boolean hasElevation = params.containsKey("elevation");
         float elevation = hasElevation ? request.getFloat("elevation") : 0f;
         Boolean mirrored = request.getBoolean("mirrored");
+
+        // Сторону проверяем без преобразования типов: null означает значение по умолчанию.
+        Object side = params.get("side");
+        if (side != null && !"right".equals(side) && !"left".equals(side)) {
+            return Response.error("Parameter 'side' must be a string: 'right' or 'left'");
+        }
+        boolean leftSide = "left".equals(side);
 
         // --- Sashes: проверить до размещения ---
         final SashUtil.Spec sashSpec;
@@ -115,7 +122,7 @@ public class PlaceDoorOrWindowHandler implements CommandHandler, CommandDescript
             float[] point = pointOnWall(wall, position);
             float x = point[0];
             float y = point[1];
-            float angle = point[2];
+            float angle = point[2] + (leftSide ? (float) Math.PI : 0f);
 
             HomePieceOfFurniture piece = HomeFurnitureFactory.create(found);
             float wallThickness = wall.getThickness();
@@ -203,24 +210,34 @@ public class PlaceDoorOrWindowHandler implements CommandHandler, CommandDescript
      *
      * <p>Коробка — часть глубины модели: начинается с доли {@code getWallDistance()} от задней
      * грани и занимает долю {@code getWallThickness()}. Растягиваемой модели в прямой стене глубина
-     * ставится такой, чтобы коробка равнялась толщине стены; в дуговой стене SH3D глубину не меняет,
-     * у прочих моделей она тоже остаётся из каталога.
-     * Затем изделие сдвигается по нормали к стене так, чтобы середина коробки легла на ось стены
-     * (SH3D для нерастягиваемой модели прижимает коробку к той грани стены, на которую её бросили, —
-     * у команды грани нет, поэтому коробка по центру).
+     * ставится такой, чтобы коробка равнялась толщине стены с небольшим запасом, а центр коробки
+     * лежал на оси стены. В дуговой стене глубина остаётся из каталога, центр коробки — на средней дуге.
+     * Нерастягиваемая модель в прямой стене сохраняет глубину; лицевая кромка коробки прижимается
+     * к выбранной грани стены с утоплением на половину {@code thicknessEpsilon}.
+     * В SH3D это грань, ближайшая к курсору; у команды её задаёт {@code side} через угол изделия.
      */
     private static void fitFrameInWall(HomeDoorOrWindow piece, Wall wall,
                                        float x, float y, float angle) {
         float wallThickness = wall.getThickness();
         float frameRatio = piece.getWallThickness();
-        if (isStraight(wall) && piece.isResizable() && piece.isWidthDepthDeformable()
-                && piece.getModelTransformations() == null) {
+        boolean straight = isStraight(wall);
+        boolean stretchable = piece.isResizable() && piece.isWidthDepthDeformable()
+                && piece.getModelTransformations() == null;
+        if (straight && stretchable) {
             // Запас как в SH3D: коробка чуть толще стены, грани не совпадают
             setDepthKeepingPlan(piece, wallThickness / frameRatio + FRAME_DEPTH_MARGIN);
         }
         float depth = piece.getDepth();
-        // От центра коробки до центра изделия вдоль лицевой оси (0, 1), повёрнутой на angle
-        float shift = depth * (0.5f - piece.getWallDistance() - frameRatio / 2);
+        // Сдвиг центра изделия вдоль лицевой оси (0, 1), повёрнутой на angle.
+        float shift;
+        if (straight && !stretchable) {
+            // Лицевая кромка коробки — у выбранной грани, на ε/2 внутри стены.
+            shift = (wallThickness - FRAME_DEPTH_MARGIN) / 2
+                    + depth * (0.5f - piece.getWallDistance() - frameRatio);
+        } else {
+            // Растягиваемая коробка или дуговая стена: центр коробки на оси стены.
+            shift = depth * (0.5f - piece.getWallDistance() - frameRatio / 2);
+        }
         piece.setX(x - shift * (float) Math.sin(angle));
         piece.setY(y + shift * (float) Math.cos(angle));
     }
@@ -252,6 +269,10 @@ public class PlaceDoorOrWindowHandler implements CommandHandler, CommandDescript
         return "Places a door or window from the catalog into a specific wall. "
                 + "Searches the catalog by name, filtering only doors and windows (not regular furniture). "
                 + "The piece is automatically positioned and rotated to align with the wall. "
+                + "Use 'side' ('right' by default or 'left') to choose the wall face the piece faces, "
+                + "looking from wall start to end (Y axis down); doors open towards that side. "
+                + "Non-stretchable models keep their depth and place the front edge of the frame against "
+                + "that face of a straight wall, as in Sweet Home 3D. "
                 + "Use 'position' (0.0-1.0) to control placement along the wall: "
                 + "0.0 = wall start, 0.5 = center (default), 1.0 = wall end; along the arc for round walls. "
                 + "Use 'elevation' for windows (typically 80-100 cm above floor). "
@@ -263,6 +284,12 @@ public class PlaceDoorOrWindowHandler implements CommandHandler, CommandDescript
 
     @Override
     public Map<String, Object> getSchema() {
+        Map<String, Object> sideProp = SchemaUtil.enumProp(
+                "Wall face the piece faces and doors open towards, looking from wall start to end "
+                        + "(Y axis down): 'right' (default) or 'left'. Null uses the default.",
+                "right", "left");
+        sideProp.put("default", "right");
+
         return SchemaBuilder.create()
                 .string("name", "Door/window name to search in catalog (e.g., 'door', 'window', 'French door')")
                 .string("catalogId",
@@ -271,6 +298,7 @@ public class PlaceDoorOrWindowHandler implements CommandHandler, CommandDescript
                 .requiredString("wallId", "ID of the wall to place the door/window in (from get_state)")
                 .numberWithDefault("position",
                         "Position along the wall (along the arc for round walls): 0.0 = start, 0.5 = center, 1.0 = end", 0.5)
+                .raw("side", sideProp)
                 .number("elevation", "Height above floor in cm. Doors default to 0, windows typically 80-100")
                 .boolWithDefault("mirrored", "Mirror the door/window model (e.g., change hinge side)", false)
                 .enumProp(SashUtil.PARAM_PRESET, SashUtil.presetDescription(), SashUtil.PRESETS)

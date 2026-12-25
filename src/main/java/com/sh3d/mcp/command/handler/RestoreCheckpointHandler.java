@@ -72,9 +72,11 @@ public class RestoreCheckpointHandler implements CommandHandler, CommandDescript
             });
             return Response.ok(data);
         } catch (CommandException e) {
-            // Keep existing lookup-error messages while also reporting replacement failures.
-            Throwable cause = e.getCause();
-            return Response.error(cause != null ? cause.getMessage() : e.getMessage());
+            // Сохраняем текст ошибки, а при его отсутствии сообщаем класс причины сбоя.
+            Throwable failure = e.getCause() != null ? e.getCause() : e;
+            String message = failure.getMessage();
+            return Response.error(message != null && !message.trim().isEmpty()
+                    ? message : failure.getClass().getName());
         }
     }
 

@@ -2,6 +2,7 @@ package com.sh3d.mcp.command;
 
 import com.sh3d.mcp.bridge.CommandException;
 import com.sh3d.mcp.bridge.HomeAccessor;
+import com.sh3d.mcp.command.util.InputLimits;
 import com.sh3d.mcp.protocol.Request;
 import com.sh3d.mcp.protocol.Response;
 
@@ -44,6 +45,18 @@ public class CommandRegistry {
             return Response.error("Unknown action: " + action);
         }
         try {
+            String typeError = validateStringParameters(request, handler);
+            if (typeError != null) {
+                return Response.error(typeError);
+            }
+            // Проверка по схеме распространяется и на новые команды и подкоманды пакета.
+            if (handler instanceof CommandDescriptor) {
+                String limitError = InputLimits.validateCentimeters(request,
+                        ((CommandDescriptor) handler).getSchema());
+                if (limitError != null) {
+                    return Response.error(limitError);
+                }
+            }
             Response response = handler.execute(request, accessor);
             return appendWarnings(request, response);
         } catch (CommandException e) {
@@ -51,6 +64,38 @@ public class CommandRegistry {
         } catch (Exception e) {
             return Response.error("Internal error: " + e.getMessage());
         }
+    }
+
+    /**
+     * Проверяет только строковые свойства верхнего уровня до любых действий обработчика.
+     * Пределы сантиметров проверяются отдельно; прочие правила остаются у команд.
+     */
+    private String validateStringParameters(Request request, CommandHandler handler) {
+        if (!(handler instanceof CommandDescriptor)) {
+            return null;
+        }
+        Object properties = ((CommandDescriptor) handler).getSchema().get("properties");
+        if (!(properties instanceof Map)) {
+            return null;
+        }
+        for (Map.Entry<?, ?> property : ((Map<?, ?>) properties).entrySet()) {
+            if (!(property.getValue() instanceof Map)) {
+                continue;
+            }
+            Object type = ((Map<?, ?>) property.getValue()).get("type");
+            if (!("string".equals(type) || type instanceof List && ((List<?>) type).contains("string"))) {
+                continue;
+            }
+            String name = (String) property.getKey();
+            Object value = request.peekParam(name);
+            if (value != null && !(value instanceof String)) {
+                String jsonType = value instanceof Number ? "number"
+                        : value instanceof Boolean ? "boolean"
+                        : value instanceof List ? "array" : "object";
+                return "Invalid parameter '" + name + "': expected string, got " + jsonType;
+            }
+        }
+        return null;
     }
 
     /**

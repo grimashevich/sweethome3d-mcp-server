@@ -134,6 +134,9 @@ public class BatchCommandsHandler implements CommandHandler, CommandDescriptor {
     @Override
     public String getDescription() {
         return "Executes multiple commands in a single request. "
+                + "Automatically creates a checkpoint before executing the batch. "
+                + "Within the batch, restore_checkpoint without 'id' steps back from that automatic checkpoint "
+                + "to the previous checkpoint. "
                 + "All commands run sequentially; failures do not stop execution. "
                 + "Returns individual results for each command. Maximum 50 commands per batch.\n\n"
                 + "Each command uses 'action' and 'params' keys (NOT 'name'/'arguments' as in MCP tools/call). "

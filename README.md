@@ -38,7 +38,7 @@ The plugin works with Sweet Home 3D's bundled Java 8 runtime. Building the plugi
 
 ## Installation
 
-**Step 1.** Download `sh3d-mcp-plugin-1.2.0.sh3p` from [Releases](../../releases).
+**Step 1.** Download `sh3d-mcp-plugin-1.3.0.sh3p` from [Releases](../../releases).
 
 **Step 2.** Install it.
 
@@ -74,6 +74,12 @@ cannot start under that build.
 version" / installer from [sweethome3d.com](https://www.sweethome3d.com/)
 instead of the Mac App Store version.
 
+### Windows: the furniture catalog is unavailable in the Microsoft Store version
+
+The **Microsoft Store** version of Sweet Home 3D does not expose its furniture catalog to plugins.
+`list_categories`, `list_furniture_catalog`, `place_furniture`, and `place_door_or_window` cannot use that catalog and report an empty-catalog error.
+Install Sweet Home 3D from [sweethome3d.com](https://www.sweethome3d.com) to use these commands.
+
 ## Authentication
 
 Token authentication is **off by default**. In this mode clients connect without an
@@ -86,6 +92,9 @@ effect on the next request, including requests in existing sessions, without res
 The setting is saved as `sh3d.mcp.requireToken=true` in `sh3d-mcp.properties` in the plugins folder.
 The JVM property `-Dsh3d.mcp.requireToken=true|false` overrides that file and locks the checkbox.
 Clear the checkbox to allow connections without a token again; existing token files are left in place.
+
+If `sh3d-mcp.properties` exists but cannot be read, token authentication is required unless the JVM property explicitly overrides it; partially read settings are discarded.
+Configuration warnings appear in the plugin log, in red beside the token checkbox, and in a warning dialog once per process at startup (when a display is available).
 
 When authentication is enabled, every request to `/mcp` must carry `Authorization: Bearer <token>`;
 a missing or incorrect token returns `401`. `/health` does not require a token.
@@ -245,7 +254,7 @@ Then quit Claude Desktop completely and start it again.
 
 | Command | Description |
 |---------|-------------|
-| `place_door_or_window` | Place from catalog into a wall (auto-computes position and angle); optional `sashPreset` / `sashes` for the plan's swing arc |
+| `place_door_or_window` | Place from catalog into a wall (auto-computes position and angle); `side`: `right` (default) or `left`, looking from wall start to end, selects the face the piece faces; optional `sashPreset` / `sashes` for the plan's swing arc |
 
 ### Textures & Appearance
 
@@ -259,7 +268,7 @@ Then quit Claude Desktop completely and start it again.
 
 | Command | Description |
 |---------|-------------|
-| `generate_shape` | Create custom 3D geometry: primitives (box, sphere, cylinder, cone, wedge, arch, stairs, torus, hemisphere, pipe), extrude, mesh, and CSG boolean operations (union, subtract, intersect) |
+| `generate_shape` | Create custom 3D geometry: primitives (box, sphere, cylinder, cone, wedge, arch, stairs, torus, hemisphere, pipe), extrude, mesh (with optional catalog or image-file `texture` and per-vertex `uvs`), and CSG boolean operations (union, subtract, intersect) |
 
 ### Annotations
 
@@ -297,7 +306,7 @@ Then quit Claude Desktop completely and start it again.
 | `export_plan_image` | 2D floor plan as PNG |
 | `export_svg` | 2D floor plan as SVG |
 | `export_to_obj` | 3D scene as Wavefront OBJ (ZIP: OBJ + MTL + textures) |
-| `export_video` | Camera fly-through as QuickTime .mov and/or JPEG frames (fast offscreen 3D, like SH3D's Create video); keyframes with `lookAt` or yaw/pitch, smooth or linear; renders in the background |
+| `export_video` | Camera fly-through as QuickTime `.mov` (requires Sweet Home 3D's bundled JMF) and/or `framesDir` JPEG frame sequence (works without JMF); keyframes with `lookAt` or yaw/pitch, smooth or linear; renders in the background |
 | `export_video_status` | Progress or result of a long `export_video`; can cancel it |
 
 ### Save / Load
@@ -328,6 +337,8 @@ See the [1.2.0 upgrade notes](CHANGELOG.md#upgrade-notes).
 ## Coordinate System
 
 - Units: **centimeters** (500 = 5 meters)
+- Every input coordinate or length documented in centimeters must be within **±100,000 cm** (±1 km), including nested points and batch subcommands. Values outside this range are rejected before the command changes the scene; existing restrictions such as positive dimensions still apply.
+- Wall arcs (`modify_wall.arcExtent`) must be within **±270°**. Use `null` or `0` for a straight wall.
 - X axis: right, Y axis: **down** (screen coordinates)
 - All object IDs are stable UUIDs — safe to use across multiple calls
 
@@ -351,7 +362,7 @@ cd sweethome3d-mcp-server
 ./mvnw test
 
 # The plugin artifact is at:
-# target/sh3d-mcp-plugin-1.2.0.sh3p
+# target/sh3d-mcp-plugin-1.3.0.sh3p
 ```
 
 > **Why the setup script?** `SweetHome3D.jar` is a 46 MB binary excluded from git.
@@ -438,13 +449,15 @@ Code contributions:
 - Rolfy N. Montufar ([@rolfymontufar](https://github.com/rolfymontufar)) — dimension line editing and deletion ([PR #6](../../pull/6)).
 - Oskar Lindh ([@Olindh](https://github.com/Olindh)) — security fixes for HTTP requests and home-file loading.
 - [@SharonSx](https://github.com/SharonSx) — label editing and deletion ([PR #14](../../pull/14)).
-- Vitaly Bukhovsky ([@vitalybu](https://github.com/vitalybu)) — Host/Origin test compatibility across JDK builds ([PR #18](../../pull/18)).
+- Thomas Moeskops ([@tumispro](https://github.com/tumispro)) — mesh textures and per-vertex UV coordinates for `generate_shape` ([PR #17](../../pull/17)).
+- Vitaly Bukhovsky ([@vitalybu](https://github.com/vitalybu)) — JDK Host header test compatibility ([PR #18](../../pull/18)) and video fly-through export `export_video` / `export_video_status` ([PR #19](../../pull/19)).
 
 Thank you for detailed bug reports:
 
 - [@ikeoffiah](https://github.com/ikeoffiah) — [#9](../../issues/9), [#10](../../issues/10), [#11](../../issues/11).
 - [@jacktwilliams](https://github.com/jacktwilliams) — [#13](../../issues/13).
 - [@arkansas-coder](https://github.com/arkansas-coder) — [#7](../../issues/7).
+- [@marcosdid](https://github.com/marcosdid) — [#16](../../issues/16).
 
 ## License
 

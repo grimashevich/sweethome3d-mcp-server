@@ -15,7 +15,7 @@
 
 ---
 
-Версия плагина: **1.2.0**. Поддерживаемая среда — Sweet Home 3D 7.x (проверено 7.5),
+Версия плагина: **1.3.0**. Поддерживаемая среда — Sweet Home 3D 7.x (проверено 7.5),
 Java 8 или новее, включая встроенную Java 8. Сборка и тесты требуют JDK 11+ и Maven 3.9+.
 
 ## 1. Высокоуровневая архитектура
@@ -134,6 +134,8 @@ com.sh3d.mcp/
 │   ├── handler/                    # 48 обработчиков команд
 │   │   ├── GetStateHandler.java
 │   │   ├── GenerateShapeHandler.java
+│   │   ├── ExportVideoHandler.java
+│   │   ├── ExportVideoStatusHandler.java
 │   │   ├── ModifyLabelHandler.java
 │   │   ├── DeleteLabelHandler.java
 │   │   └── ...
@@ -153,7 +155,8 @@ com.sh3d.mcp/
 │   └── util/                       # Общая валидация, форматирование и геометрия
 │       ├── ValidationUtil.java
 │       ├── CameraPath.java         # Кадры видео по ключевым точкам: скорость, сглаживание, lookAt
-│       ├── VideoWriter.java        # Кадры Java 3D offscreen → .mov (JMF) и/или JPEG
+│       ├── VideoWriter.java        # Кадры Java 3D offscreen → .mov и/или JPEG (транзакционная публикация)
+│       ├── QuickTimeMovieWriter.java # Изолированная запись QuickTime Motion JPEG через JMF
 │       ├── FormatUtil.java
 │       ├── SchemaBuilder.java
 │       ├── SchemaUtil.java
@@ -188,7 +191,7 @@ com.sh3d.mcp/
 - Главный класс плагина, указывается в `ApplicationPlugin.properties`
 - `getActions()` -- создаёт `HomeAccessor`, `CommandRegistry` (48 команд), `HttpMcpServer`
 - При `autoStart=true` запускает HTTP-сервер сразу
-- `destroy()` -- переключает сервер на оставшийся Home; при закрытии последнего Home останавливает сервер
+- `destroy()` -- переключает сервер на оставшийся Home; при закрытии последнего Home отменяет активный экспорт видео (`EXPORT_VIDEO.cancelActiveJob()`) и останавливает сервер
 
 **`McpSettingsAction extends PluginAction`**
 - Пункт меню "MCP Server..." (в меню Tools)
@@ -333,10 +336,12 @@ void onStateChanged(ServerState oldState, ServerState newState);
 Параметры пула: core=4, max=16 потоков, keepAlive=60 секунд. `SynchronousQueue` обеспечивает
 прямую передачу задач потокам без буферизации, что предотвращает накопление задач в очереди.
 
-`export_video` не держит HTTP-поток до конца рендера: модель читается и клонируется в EDT, кадры
-рендерятся в потоке `sh3d-mcp-video` на этом клоне (как `VideoPanel` в SH3D: клон не связан с UI,
-поэтому его камера меняется вне EDT), а ответ приходит через `waitSec` секунд или раньше; дальше
-клиент следит за задачей через `export_video_status`. Обработчик один на все окна Home
+`export_video` (`ExportVideoHandler`) не держит HTTP-поток до конца рендера: модель читается и
+клонируется в EDT, траектория строится через `CameraPath`, кадры рендерятся в потоке
+`sh3d-mcp-video` через `VideoWriter` (и `QuickTimeMovieWriter` при записи `.mov`) на этом клоне
+(как `VideoPanel` в SH3D: клон не связан с UI, поэтому его камера меняется вне EDT), а ответ
+приходит через `waitSec` секунд или раньше; дальше клиент следит за задачей или отменяет её через
+`export_video_status` (`ExportVideoStatusHandler`). Обработчик один на все окна Home
 (`SH3DMcpPlugin.EXPORT_VIDEO`), поэтому одновременно идёт не больше одного экспорта.
 
 ### 3.2 Жизненный цикл сервера
@@ -595,7 +600,7 @@ id=Plugin#SH3DMcp
 name=SH3D MCP Plugin
 class=com.sh3d.mcp.plugin.SH3DMcpPlugin
 description=HTTP MCP server for Model Context Protocol integration
-version=1.2.0
+version=1.3.0
 license=GPL v2
 provider=SH3D MCP Project
 applicationMinimumVersion=6.0
@@ -781,7 +786,7 @@ sh3d-mcp-plugin/
 |   |-- j3dcore.jar              # Java 3D (system scope)
 |   |-- j3dutils.jar
 |   |-- vecmath.jar
-|   |-- jmf.jar                  # JMF, запись .mov (system scope; не в git, см. scripts/setup-dev.sh)
+|   |-- jmf.jar                  # JMF, запись .mov (system scope, compile-time only; не в git, см. scripts/setup-dev.sh)
 |
 |-- src/
 |   |-- main/
@@ -815,7 +820,7 @@ sh3d-mcp-plugin/
 ```xml
 <groupId>com.sh3d.mcp</groupId>
 <artifactId>sh3d-mcp-plugin</artifactId>
-<version>1.2.0</version>
+<version>1.3.0</version>
 <packaging>jar</packaging>
 
 <properties>
@@ -830,9 +835,10 @@ sh3d-mcp-plugin/
 ```
 
 **Примечание:** SH3D не публикуется в Maven Central. JAR берётся из установки SH3D
-и лежит в `lib/SweetHome3D.jar` с `<scope>system</scope>`. `lib/jmf.jar` (Java Media Framework, через
-него `export_video` пишет `.mov`) тоже не в git: `scripts/setup-dev.sh` извлекает его из `SweetHome3D.jar`
-с SourceForge или копирует из установки SH3D; в плагин он не входит, при запуске его даёт SH3D.
+и лежит в `lib/SweetHome3D.jar` с `<scope>system</scope>`. `lib/jmf.jar` (Java Media Framework,
+через него `QuickTimeMovieWriter` пишет `.mov`) также имеет `<scope>system</scope>` (compile-time only)
+и не хранится в git: `scripts/setup-dev.sh` извлекает его из `SweetHome3D.jar` с SourceForge или
+копирует из установки SH3D; в плагин он не входит, при запуске его даёт SH3D.
 
 ### 8.3 Сборка и деплой
 
@@ -841,13 +847,13 @@ sh3d-mcp-plugin/
 ./mvnw clean package
 
 # Результат
-target/sh3d-mcp-plugin-1.2.0.sh3p
+target/sh3d-mcp-plugin-1.3.0.sh3p
 
 # Деплой (Windows)
-copy target\sh3d-mcp-plugin-1.2.0.sh3p "%APPDATA%\eTeks\Sweet Home 3D\plugins\"
+copy target\sh3d-mcp-plugin-1.3.0.sh3p "%APPDATA%\eTeks\Sweet Home 3D\plugins\"
 
 # Деплой (bash / Git Bash)
-cp target/sh3d-mcp-plugin-1.2.0.sh3p "$APPDATA/eTeks/Sweet Home 3D/plugins/"
+cp target/sh3d-mcp-plugin-1.3.0.sh3p "$APPDATA/eTeks/Sweet Home 3D/plugins/"
 ```
 
 ---
@@ -1089,7 +1095,7 @@ MCP SDK) как прокси между Claude и плагином. Это ра�
 curl -sS -D - -X POST http://127.0.0.1:9877/mcp \
   -H "Content-Type: application/json" \
   -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"1.0"}}}'
-# → {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-03-26","capabilities":{"tools":{"listChanged":true}},"serverInfo":{"name":"sweethome3d","version":"1.2.0"}}}
+# → {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-03-26","capabilities":{"tools":{"listChanged":true}},"serverInfo":{"name":"sweethome3d","version":"1.3.0"}}}
 # Запомнить Mcp-Session-Id из response header
 
 # 2. Tools list

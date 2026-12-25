@@ -7,15 +7,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-25
+
+### Security
+
+- An unreadable `sh3d-mcp.properties`, including a malformed file or a dangling symbolic link, now requires token authentication unless explicitly overridden by the JVM property, discards partially read settings, and produces a warning; previously it silently disabled token authentication.
+- Request data (HTTP method, raw path, session ID and JSON-RPC fields) and configuration values cannot forge entries in the plugin log: control characters and Unicode line separators are escaped in messages and exception headers, while stack frames remain on separate lines. Request fields are escaped reversibly, preserving distinct raw path bytes.
+- Unrecognised `sh3d.mcp.requireToken` values, including blank values, now require token authentication and produce a warning in the plugin log; previously they silently disabled authentication. Valid `true`/`false` values ignore case and surrounding whitespace; an absent key still defaults to off.
+- `generate_shape` (`mode="mesh"`, `texture`) restricts local texture image paths to absolute paths of regular files up to 32 MiB and 16,777,216 pixels (16 MP), verified before decoding.
+- `export_video` rejects symbolic links and non-regular output targets for `filePath` and `framesDir`, stages output before publication, and leaves existing movies and frame files untouched if an export fails or is cancelled.
+
 ### Added
 
-- `generate_shape` mesh mode can carry a texture: `texture` (a textures catalog name or an absolute image path) with `uvs`, one `[u, v]` per vertex in cm on the texture. The image repeats every `textureWidth` x `textureHeight` cm (the catalog size by default, 100 cm for image files) and is stored in the generated model, so it shows in 3D views, photos and OBJ exports. `texture` cannot be combined with `color` or `wallThickness`; invalid or non-finite `uvs` and texture sizes are rejected before changes. By Thomas Moeskops ([@tumispro](https://github.com/tumispro)), [PR #17](../../pull/17).
-- `export_video` renders a camera path to a QuickTime Motion JPEG `.mov` and/or a `frame_%05d.jpg` sequence with Sweet Home 3D's offscreen 3D renderer, as **3D view → Create video** does in its two fast quality levels, so the Sweet Home 3D window need not be visible. The path is `keyframes` (camera position with `yaw`/`pitch`/`fov`, or `lookAt` points the camera keeps facing between keyframes) or the video path stored in the home. `speed` or `durationSec` sets the pace; `smooth` (default) curves through the keyframes and eases in and out; turns take the short way. Renders run in the background: the call answers after `waitSec` (default 45 s) with progress, and `export_video_status` waits for, reports or cancels the job. One export runs at a time; paths over 9000 frames are refused. By Vitaly Bukhovsky ([@vitalybu](https://github.com/vitalybu)), [PR #19](../../pull/19).
+- Configuration warnings appear in red next to the token checkbox in the settings dialog and in a warning dialog once per process at startup; headless runs keep the warnings in the plugin log.
+- `place_door_or_window` accepts optional `side`: `"right"` (default, also for JSON `null`) or `"left"`, looking from wall start to end (Y axis down), to choose the wall face the piece faces and doors open towards.
+- `generate_shape` mesh mode can carry a texture: `texture` (a textures catalog name or an absolute image path) with per-vertex `uvs` (`[u, v]` in cm on the texture) and optional `textureWidth` / `textureHeight` (the catalog size by default, 100 cm for image files), preserving non-power-of-two image dimensions and enforcing file size (32 MiB) and pixel (16 MP) limits before decoding. The texture is stored in the generated model so it shows in 3D views, photos, and OBJ exports; `texture` cannot be combined with `color` or `wallThickness`, and invalid or non-finite `uvs` and texture sizes are rejected before changes. By Thomas Moeskops ([@tumispro](https://github.com/tumispro)), [PR #17](../../pull/17).
+- `export_video` and `export_video_status` asynchronously render a camera fly-through to a QuickTime Motion JPEG `.mov` (`filePath`) and/or a `frame_%05d.jpg` JPEG sequence (`framesDir`) using Sweet Home 3D's offscreen 3D renderer, without needing a visible window. Supports `keyframes` (camera pose with `yaw`/`pitch`/`fov` or interpolated `lookAt` targets) or the home's stored video path, `speed` or `durationSec` pacing, smooth spline interpolation with ease-in/out and shortest-arc turns, transactional output publication that keeps existing files intact on failure or cancellation, and compile-time `lib/jmf.jar` support. One export runs at a time; paths over 9000 frames are refused. By Vitaly Bukhovsky ([@vitalybu](https://github.com/vitalybu)), [PR #19](../../pull/19).
 
 ### Changed
 
-- Building needs `lib/jmf.jar` (Java Media Framework, which Sweet Home 3D ships and the plugin uses at runtime). `scripts/setup-dev.sh` and `setup-dev.bat` extract it from the SourceForge `SweetHome3D.jar` or copy it from an installed Sweet Home 3D; `setup-dev.sh` also finds Sweet Home 3D 7.x on macOS (`Contents/app`). By Vitaly Bukhovsky ([@vitalybu](https://github.com/vitalybu)), [PR #19](../../pull/19).
+- Building requires `lib/jmf.jar` (Java Media Framework, which Sweet Home 3D ships and the plugin uses at runtime). `scripts/setup-dev.sh` and `setup-dev.bat` extract it from `SweetHome3D.jar` or copy it from an installed Sweet Home 3D; `setup-dev.sh` also finds Sweet Home 3D 7.x on macOS (`Contents/app`). By Vitaly Bukhovsky ([@vitalybu](https://github.com/vitalybu)), [PR #19](../../pull/19).
+- Input coordinates and lengths documented in centimeters are limited to ±100,000 cm, including nested geometry and batch subcommands; wall arcs (`modify_wall.arcExtent`) are limited to ±270°. Validation happens before scene changes. Previously, commands accepted values up to about 1e18 and oversized arcs, breaking plan export, `get_state`, and `clear_scene`, and freezing the application window.
+- Non-stretchable doors and windows placed in straight walls keep their depth and put the front edge of the frame against the selected wall face, slightly inset as in Sweet Home 3D, instead of centering the frame on the wall. This includes the default catalog's open door (`eTeks#openDoor`).
+- Top-level string parameters are type-checked before command execution, including batch subcommands. A number supplied instead of a string now returns `Invalid parameter '<name>': expected string, got number` instead of being silently converted to text; `null` keeps its existing behavior.
 - The Host/Origin tests also accept `400` for a missing `Host` in HTTP/1.1, repeated `Host` headers, or comma-separated `Host` values when a `text/html` response contains the `400 Bad Request` heading followed by a recognized `Host` diagnostic. Some JDK builds, such as 11.0.33 and 17.0.21, can return this response before the request reaches the plugin. The plugin returns `403` when its Host or Origin check rejects a request. By Vitaly Bukhovsky ([@vitalybu](https://github.com/vitalybu)), [PR #18](../../pull/18).
+
+### Fixed
+
+- Body-less responses (`GET /mcp` 405, `DELETE /mcp`, `HEAD`, the `/health` 405) no longer make the Java 8 and 11 HTTP server drop the keep-alive connection, which made MCP clients such as Claude Code intermittently fail with `ECONNRESET`. Reported by [@marcosdid](https://github.com/marcosdid), [#16](../../issues/16).
+- An empty furniture catalog now produces a clear error from `list_categories`, `list_furniture_catalog`, `place_furniture`, and `place_door_or_window`, explaining the Microsoft Store catalog limitation and linking to the standalone installer, instead of empty lists or misleading “Furniture not found” errors.
+- `export_plan_image` gives a clear refusal for plans with very distant items or non-finite coordinates from a loaded file instead of `Command failed: -2`. Plans wider or taller than 10 km, including labels with very large fonts, are refused with a message naming the farthest item.
+- `add_label` uses the default font from Sweet Home 3D preferences when creating a label style, including when no style parameters are supplied. `modify_label` also uses that font when creating a style for an unstyled label, while preserving a label's own style.
+- `restore_checkpoint` reports the exception class when scene replacement fails without an error message.
+- `add_level` adds the level to the home before assigning existing objects to it, matching Sweet Home 3D's model event order at elevation zero.
+- Rejected `HEAD` requests send no body and declare no body length.
+- `save_home` disk-space errors name the user's destination file instead of the temporary archive.
+
+### Removed
+
+- Internal one-argument `ClaudeDesktopConfigurator.generateMcpJson(int)` and `configure(int)` methods; callers must specify the token mode explicitly.
 
 ## [1.2.0] - 2026-10-21
 
@@ -156,7 +186,8 @@ compatible with the MCP protocol version `2025-03-26`.
 **Utility**
 - `batch_commands` — execute multiple commands in a single call
 
-[Unreleased]: https://github.com/grimashevich/sweethome3d-mcp-server/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/grimashevich/sweethome3d-mcp-server/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/grimashevich/sweethome3d-mcp-server/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/grimashevich/sweethome3d-mcp-server/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/grimashevich/sweethome3d-mcp-server/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/grimashevich/sweethome3d-mcp-server/releases/tag/v1.0.0

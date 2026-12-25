@@ -132,12 +132,18 @@ public final class RequestGuard extends Filter {
     }
 
     private static void reject(HttpExchange exchange, int status, String message) throws IOException {
-        LOG.warning("Rejected " + exchange.getRequestMethod() + " " + exchange.getRequestURI().getPath()
+        // Не декодируем проценты: разные некорректные байты пути должны оставаться различимыми.
+        LOG.warning("Rejected " + LogEscaper.escape(exchange.getRequestMethod())
+                + " " + LogEscaper.escape(exchange.getRequestURI().getRawPath())
                 + " with " + status + ": " + message);
-        byte[] body = JsonRpcProtocol.formatError(null, JsonRpcProtocol.INVALID_REQUEST, message)
-                .getBytes(StandardCharsets.UTF_8);
         try {
             exchange.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
+            if ("HEAD".equals(exchange.getRequestMethod())) {
+                BodylessResponse.sendRejection(exchange, status);
+                return;
+            }
+            byte[] body = JsonRpcProtocol.formatError(null, JsonRpcProtocol.INVALID_REQUEST, message)
+                    .getBytes(StandardCharsets.UTF_8);
             exchange.sendResponseHeaders(status, body.length);
             try (OutputStream os = exchange.getResponseBody()) {
                 os.write(body);

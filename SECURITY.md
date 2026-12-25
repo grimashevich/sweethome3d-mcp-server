@@ -6,8 +6,8 @@ Only the latest release receives security fixes.
 
 | Version | Supported |
 |---------|-----------|
-| 1.2.x   | ✅        |
-| < 1.2   | ❌        |
+| 1.3.x   | ✅        |
+| < 1.3   | ❌        |
 
 ## Threat model
 
@@ -19,7 +19,8 @@ Only the latest release receives security fixes.
 - Enable **Require a token** in **Tools → MCP Server...** if untrusted programs or other users share the machine; a token does not isolate programs that can read your account's files.
 - `load_home` treats files as untrusted: it reads validated `Home.xml` without Java deserialization, XML external entities (XXE), or external model, texture or image content.
 - Loading requires a regular file with exactly one `Home.xml`, no DOCTYPE, and at most 64 MB of uncompressed XML; older files must first be opened and saved in Sweet Home 3D.
-- `generate_shape` (`mode="mesh"`, `texture`) can read a local image file by absolute path wherever Sweet Home 3D has read access; it requires a regular file of at most 32 MB and at most 16,777,216 pixels (checked before decoding).
+- `generate_shape` (`mode="mesh"`, `texture`) can read a local image file by absolute path wherever Sweet Home 3D has read access; it requires a regular file of at most 32 MiB and at most 16,777,216 pixels (checked before decoding).
+- `export_video` writes `.mov` movies (`filePath`) and JPEG frame sequences (`framesDir`) via temporary staging files and refuses symbolic links or non-regular targets; existing files are preserved if an export fails or is cancelled.
 
 ## Reporting a Vulnerability
 

@@ -1,6 +1,5 @@
 package com.sh3d.mcp.command.handler;
-import com.sh3d.mcp.command.CommandHandler;
-import com.sh3d.mcp.command.CommandDescriptor;
+import com.sh3d.mcp.command.SchemaValidatedHandler;
 
 import com.eteks.sweethome3d.model.DimensionLine;
 import com.eteks.sweethome3d.model.Home;
@@ -18,7 +17,7 @@ import java.util.Map;
  * Обработчик команды "add_dimension_line".
  * Добавляет размерную линию (аннотацию измерения) на 2D-план.
  */
-public class AddDimensionLineHandler implements CommandHandler, CommandDescriptor {
+public class AddDimensionLineHandler extends SchemaValidatedHandler {
 
     /**
      * Сторона, в которую уходит линия при положительном смещении, — общий текст описаний
@@ -31,7 +30,7 @@ public class AddDimensionLineHandler implements CommandHandler, CommandDescripto
             + "negative = on the opposite side";
 
     @Override
-    public Response execute(Request request, HomeAccessor accessor) {
+    protected Response executeValidated(Request request, HomeAccessor accessor) {
         Map<String, Object> params = request.getParams();
         String finiteError = ValidationUtil.validateFiniteInputs(params,
                 "xStart", "yStart", "xEnd", "yEnd", "offset");

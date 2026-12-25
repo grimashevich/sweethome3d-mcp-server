@@ -1,8 +1,7 @@
 package com.sh3d.mcp.command.handler;
 
 import java.util.Locale;
-import com.sh3d.mcp.command.CommandHandler;
-import com.sh3d.mcp.command.CommandDescriptor;
+import com.sh3d.mcp.command.SchemaValidatedHandler;
 import com.sh3d.mcp.command.util.FormatUtil;
 import com.sh3d.mcp.command.util.SceneBounds;
 import com.sh3d.mcp.command.util.SceneBoundsCalculator;
@@ -38,14 +37,14 @@ import java.util.logging.Logger;
  *   target — "center" для автоматического наведения на центр сцены (опционально)
  * </pre>
  */
-public class SetCameraHandler implements CommandHandler, CommandDescriptor {
+public class SetCameraHandler extends SchemaValidatedHandler {
 
     private static final Logger LOG = Logger.getLogger(SetCameraHandler.class.getName());
 
     private final SceneBoundsCalculator boundsCalculator = new SceneBoundsCalculator();
 
     @Override
-    public Response execute(Request request, HomeAccessor accessor) {
+    protected Response executeValidated(Request request, HomeAccessor accessor) {
         String finiteError = ValidationUtil.validateFiniteInputs(request.getParams(),
                 "x", "y", "z", "yaw", "pitch", "fov");
         if (finiteError != null) {
