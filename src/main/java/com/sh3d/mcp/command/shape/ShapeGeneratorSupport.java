@@ -24,8 +24,11 @@ import javax.vecmath.TexCoord2f;
 
 import com.sun.j3d.utils.geometry.GeometryInfo;
 import com.sun.j3d.utils.geometry.NormalGenerator;
+import com.sun.j3d.utils.image.ImageException;
 import com.sun.j3d.utils.image.TextureLoader;
 
+import java.awt.AlphaComposite;
+import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
 import java.io.File;
 import java.net.URL;
@@ -78,16 +81,32 @@ public final class ShapeGeneratorSupport {
      * Adds a textured Shape3D with auto-generated normals to the BranchGroup.
      * {@code texCoords} runs parallel to {@code coords}, in texture repeats; the image
      * repeats beyond [0, 1] and is written into the exported model with the geometry.
+     *
+     * @throws IllegalArgumentException if the texture image cannot be normalized or loaded
      */
     public static void addTexturedShapeToRoot(BranchGroup root, Point3f[] coords, TexCoord2f[] texCoords,
                                               BufferedImage image, float transparency) {
+        Texture texture;
+        try {
+            BufferedImage normalized = normalizeTextureImage(image);
+            texture = new TextureLoader(normalized, TextureLoader.ALLOW_NON_POWER_OF_TWO).getTexture();
+        } catch (ImageException e) {
+            LOG.log(Level.WARNING, "Failed to build texture image", e);
+            throw new IllegalArgumentException("Could not build texture image: " + e.getMessage(), e);
+        } catch (OutOfMemoryError e) {
+            LOG.log(Level.SEVERE, "Out of memory building texture image", e);
+            throw new IllegalArgumentException("Texture image is too large to process (out of memory)", e);
+        }
+        if (texture == null) {
+            throw new IllegalArgumentException("Could not build texture image");
+        }
+
         GeometryInfo geometryInfo = new GeometryInfo(GeometryInfo.TRIANGLE_ARRAY);
         geometryInfo.setCoordinates(coords);
         geometryInfo.setTextureCoordinateParams(1, 2);
         geometryInfo.setTextureCoordinates(0, texCoords);
         new NormalGenerator((float)(Math.PI / 3)).generateNormals(geometryInfo);
 
-        Texture texture = new TextureLoader(image).getTexture();
         texture.setBoundaryModeS(Texture.WRAP);
         texture.setBoundaryModeT(Texture.WRAP);
         TextureAttributes textureAttributes = new TextureAttributes();
@@ -97,6 +116,35 @@ public final class ShapeGeneratorSupport {
         appearance.setTextureAttributes(textureAttributes);
 
         root.addChild(new Shape3D(geometryInfo.getIndexedGeometryArray(), appearance));
+    }
+
+    /**
+     * Normalizes non-standard BufferedImage types (such as TYPE_CUSTOM grayscale+alpha
+     * or TYPE_BYTE_INDEXED) to TYPE_INT_ARGB / TYPE_INT_RGB so Java 3D TextureLoader
+     * can scale and upload them without failing or dropping alpha.
+     */
+    private static BufferedImage normalizeTextureImage(BufferedImage image) {
+        switch (image.getType()) {
+            case BufferedImage.TYPE_INT_RGB:
+            case BufferedImage.TYPE_INT_ARGB:
+            case BufferedImage.TYPE_3BYTE_BGR:
+            case BufferedImage.TYPE_4BYTE_ABGR:
+            case BufferedImage.TYPE_BYTE_GRAY:
+                return image;
+            default:
+                int targetType = image.getColorModel().hasAlpha()
+                        ? BufferedImage.TYPE_INT_ARGB
+                        : BufferedImage.TYPE_INT_RGB;
+                BufferedImage normalized = new BufferedImage(image.getWidth(), image.getHeight(), targetType);
+                Graphics2D g = normalized.createGraphics();
+                try {
+                    g.setComposite(AlphaComposite.Src);
+                    g.drawImage(image, 0, 0, null);
+                } finally {
+                    g.dispose();
+                }
+                return normalized;
+        }
     }
 
     /**

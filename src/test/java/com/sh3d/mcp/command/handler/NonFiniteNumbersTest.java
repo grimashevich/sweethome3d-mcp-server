@@ -222,8 +222,10 @@ class NonFiniteNumbersTest {
         try {
             java.io.File file = java.io.File.createTempFile("nonfinite-texture", ".png");
             file.deleteOnExit();
-            javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(4, 4,
-                    java.awt.image.BufferedImage.TYPE_INT_RGB), "png", file);
+            if (!javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(4, 4,
+                    java.awt.image.BufferedImage.TYPE_INT_RGB), "png", file)) {
+                throw new java.io.IOException("No PNG ImageIO writer available");
+            }
             return file.getAbsolutePath();
         } catch (java.io.IOException e) {
             throw new java.io.UncheckedIOException(e);
